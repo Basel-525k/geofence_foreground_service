@@ -343,7 +343,7 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             if (e == null) {
                 result.success(true)
             } else {
-                result.error(removeErrorCode(e), e.message, e.stackTrace)
+                result.error(removeErrorCode(e), e.message, e.stackTraceToString())
             }
         }
     }
@@ -367,7 +367,7 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             if (e == null) {
                 result.success(true)
             } else {
-                result.error(removeErrorCode(e), e.message, e.stackTrace)
+                result.error(removeErrorCode(e), e.message, e.stackTraceToString())
             }
         }
     }

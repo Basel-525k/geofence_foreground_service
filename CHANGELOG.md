@@ -3,6 +3,7 @@
 * Android: calls that add or remove zones run one at a time, in the order they were made
 * Android: a call to Play services that does not answer within 30 seconds fails instead of waiting forever. It cannot be cancelled, so it may still take effect later
 * Android: a zone with an `expirationDuration` is restored after a reboot or an app update with only the time it has left, and is removed once that time is up. Previously it came back with its full duration every time
+* Android: fixed `removeGeofenceZone` and `removeAllGeoFences` throwing when removal failed. The error details could not be encoded for the platform channel
 * iOS: a background trigger handler that does not complete within 3 minutes is stopped and reported as failed, as on Android. Previously it blocked until the app was killed
 * iOS: `removeGeofenceZone` returns true for a zone that is not being monitored, as on Android
 

@@ -9,6 +9,7 @@ import com.f2fk.geofence_foreground_service.utils.ZoneCodec
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -66,7 +67,13 @@ class GeofenceTimeoutTest {
                 }
 
                 override fun error(code: String, message: String?, details: Any?) {
-                    answer = "error:$code"
+                    // A real channel encodes the error; details the codec cannot write make it throw.
+                    answer = try {
+                        StandardMethodCodec.INSTANCE.encodeErrorEnvelope(code, message, details)
+                        "error:$code"
+                    } catch (e: IllegalArgumentException) {
+                        "unencodable error:$code (${e.message})"
+                    }
                     latch.countDown()
                 }
 
@@ -159,6 +166,13 @@ class GeofenceTimeoutTest {
         assertEquals("error:timeout", call("removeGeofence", mapOf("zone_id" to "A")))
         add(zone("B", 200.0))
         assertEquals(setOf("A", "B"), registeredIds())
+    }
+
+    @Test
+    fun aRemoveAllThatNeverAnswersReportsATimeout() {
+        add(zone("A", 100.0))
+        holdNext(GeofenceCalls.REMOVE, "A")
+        assertEquals("error:timeout", call("removeAllGeoFences", null))
     }
 
     @Test
