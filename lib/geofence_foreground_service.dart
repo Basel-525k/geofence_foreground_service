@@ -107,6 +107,10 @@ class GeofenceForegroundService {
   /// id, nothing is registered and the future resolves to false. An empty list
   /// is a no-op that resolves to true.
   ///
+  /// If the platform fails to register one of the zones, the zones already
+  /// registered by this call are rolled back (best effort) and the future
+  /// resolves to false. An initial trigger may have fired for them by then.
+  ///
   /// Parameters:
   ///   - zones (`List<Zone>`, required): The geofence zones to add.
   /// Returns: A `Future<bool>` that resolves to true if all zones were added successfully; otherwise, false.
@@ -139,7 +143,8 @@ class GeofenceForegroundService {
   ///
   /// Parameters:
   ///   - zoneId (String, required): The ID of the geofence zone to remove.
-  /// Returns: A `Future<bool>` that resolves to true if the zone was removed successfully; otherwise, false.
+  /// Returns: A `Future<bool>` that resolves to true if the zone was removed or
+  ///   was not being monitored in the first place; false if removal failed.
   Future<bool> removeGeofenceZone({
     required String zoneId,
   }) {

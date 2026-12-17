@@ -18,8 +18,11 @@ import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.models.NotificationIconData
 import com.f2fk.geofence_foreground_service.models.Zone
 import com.f2fk.geofence_foreground_service.models.ZonesList
+import com.f2fk.geofence_foreground_service.utils.PreviousZone
+import com.f2fk.geofence_foreground_service.utils.SerialQueue
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.Utils
+import com.f2fk.geofence_foreground_service.utils.ZoneBatch
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
 import com.google.android.gms.location.GeofencingClient
 import com.google.android.gms.location.LocationServices
@@ -42,6 +45,37 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
     companion object {
         const val geofenceRegisterFailure: Int = 525601
         const val geofenceRemoveFailure: Int = 525602
+
+        // Shared by every engine in the process. Without it an add or a remove can land in the
+        // middle of a batch, and the batch's rollback then undoes a call that reported success.
+        private val zoneChanges = SerialQueue()
+    }
+
+    private fun changeZones(result: Result, change: (Result) -> Unit) {
+        zoneChanges.run { done ->
+            val answer = object : Result {
+                override fun success(value: Any?) {
+                    result.success(value)
+                    done()
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    result.error(errorCode, errorMessage, errorDetails)
+                    done()
+                }
+
+                override fun notImplemented() {
+                    result.notImplemented()
+                    done()
+                }
+            }
+            try {
+                change(answer)
+            } catch (e: Exception) {
+                Log.e("GeofenceService", "Zone change failed", e)
+                answer.error("invalid_arguments", e.message, null)
+            }
+        }
     }
 
     private lateinit var channel: MethodChannel
@@ -103,17 +137,23 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
                 ApiMethods.stopGeofencingService -> stopGeofencingService(result)
                 ApiMethods.isForegroundServiceRunning ->
                     result.success(context.isServiceRunning(GeofenceForegroundService::class.java))
-                ApiMethods.addGeofence -> addGeofence(Zone.fromJson(argumentsMap(call.arguments)), result)
-                ApiMethods.addGeoFences -> addGeoFences(ZonesList.fromJson(argumentsMap(call.arguments)), result)
+                ApiMethods.addGeofence -> {
+                    val zone = Zone.fromJson(argumentsMap(call.arguments))
+                    changeZones(result) { addGeofence(zone, it) }
+                }
+                ApiMethods.addGeoFences -> {
+                    val zones = ZonesList.fromJson(argumentsMap(call.arguments))
+                    changeZones(result) { addGeoFences(zones, it) }
+                }
                 ApiMethods.removeGeofence -> {
                     val zoneId = call.argument<String>(Constants.zoneId)
                     if (zoneId.isNullOrBlank()) {
                         result.error("invalid_arguments", "zone_id is required", null)
                     } else {
-                        removeGeofence(listOf(zoneId), result)
+                        changeZones(result) { removeGeofence(listOf(zoneId), it) }
                     }
                 }
-                ApiMethods.removeAllGeoFences -> removeAllGeoFences(result)
+                ApiMethods.removeAllGeoFences -> changeZones(result) { removeAllGeoFences(it) }
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
@@ -222,36 +262,89 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
     }
 
     private fun addGeoFences(zones: ZonesList, result: Result) {
-        val list = zones.zones ?: emptyList()
-        if (list.isEmpty()) {
-            result.success(true)
-            return
-        }
-        fun addAt(index: Int) {
-            if (index >= list.size) {
+        ZoneBatch.add(
+            zones.zones ?: emptyList(),
+            batchBackend,
+            now = System::currentTimeMillis
+        ) { error ->
+            if (error == null) {
                 result.success(true)
-                return
-            }
-            GeofenceRegistrar.register(context, list[index]) { success, code, message, details ->
-                if (success) {
-                    addAt(index + 1)
-                } else {
-                    result.error(code, message, details)
-                }
+            } else {
+                result.error(error.code, error.message, error.details)
             }
         }
-        addAt(0)
+    }
+
+    private class RegistrationError(val code: String, val message: String?, val details: Any?)
+
+    private val batchBackend = object : ZoneBatch.Backend<RegistrationError> {
+        override fun previous(zoneId: String) = PreviousZone(
+            wasRegistered = zoneId in SharedPreferenceHelper.getRegisteredGeofenceZoneIds(context),
+            storedJson = SharedPreferenceHelper.getStoredZones(context)[zoneId],
+            registeredAtMs = SharedPreferenceHelper.getZoneRegisteredAt(context, zoneId)
+        )
+
+        override fun mayHaveRegistered(error: RegistrationError) = error.code == GeofenceCalls.ERROR_TIMEOUT
+
+        override fun validate(zone: Zone) = GeofenceRegistrar.validate(context, zone)
+            ?.let { RegistrationError(it.code, it.message, it.details) }
+
+        override fun register(zone: Zone, result: (RegistrationError?) -> Unit) {
+            GeofenceRegistrar.register(context, zone) { success, code, message, details ->
+                result(if (success) null else RegistrationError(code, message, details))
+            }
+        }
+
+        override fun restore(zone: Zone, expiresInMs: Long?, registeredAtMs: Long?, next: () -> Unit) {
+            GeofenceRegistrar.register(
+                context,
+                zone,
+                GeofenceRegistrar.Restoring.afterFailedBatch(expiresInMs, registeredAtMs)
+            ) { success, code, message, _ ->
+                if (!success) {
+                    Log.e("GeofenceService", "Could not restore zone ${zone.zoneId} after a failed batch ($code): $message")
+                }
+                next()
+            }
+        }
+
+        override fun remove(zoneId: String, next: () -> Unit) {
+            GeofenceCalls.run(
+                GeofenceCalls.REMOVE,
+                listOf(zoneId),
+                start = { geofencingClient().removeGeofences(listOf(zoneId)) },
+                commit = ::forgetZones
+            ) { e ->
+                if (e != null) {
+                    Log.e("GeofenceService", "Could not remove zone $zoneId after a failed batch", e)
+                }
+                next()
+            }
+        }
+    }
+
+    private fun removeErrorCode(e: Exception) =
+        if (e is GeofenceCalls.TimeoutError) GeofenceCalls.ERROR_TIMEOUT else geofenceRemoveFailure.toString()
+
+    private fun forgetZones(zoneIds: List<String>) {
+        zoneIds.forEach { id ->
+            SharedPreferenceHelper.removeRegisteredGeofenceZoneId(context, id)
+            SharedPreferenceHelper.removeStoredZone(context, id)
+        }
     }
 
     private fun removeGeofence(geofenceRequestIds: List<String>, result: Result) {
-        geofencingClient().removeGeofences(geofenceRequestIds).addOnSuccessListener {
-            geofenceRequestIds.forEach { id ->
-                SharedPreferenceHelper.removeRegisteredGeofenceZoneId(context, id)
-                SharedPreferenceHelper.removeStoredZone(context, id)
+        GeofenceCalls.run(
+            GeofenceCalls.REMOVE,
+            geofenceRequestIds,
+            start = { geofencingClient().removeGeofences(geofenceRequestIds) },
+            commit = ::forgetZones
+        ) { e ->
+            if (e == null) {
+                result.success(true)
+            } else {
+                result.error(removeErrorCode(e), e.message, e.stackTrace)
             }
-            result.success(true)
-        }.addOnFailureListener { e: java.lang.Exception? ->
-            result.error(geofenceRemoveFailure.toString(), e?.message, e?.stackTrace)
         }
     }
 
@@ -264,14 +357,19 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             result.success(true)
             return
         }
-        geofencingClient().removeGeofences(zoneIds)
-            .addOnSuccessListener {
-                SharedPreferenceHelper.clearRegisteredGeofenceZoneIds(context)
-                SharedPreferenceHelper.clearStoredZones(context)
+        GeofenceCalls.run(
+            GeofenceCalls.REMOVE,
+            zoneIds,
+            start = { geofencingClient().removeGeofences(zoneIds) },
+            // Only these ids: if the answer comes late, other zones may have been added since.
+            commit = ::forgetZones
+        ) { e ->
+            if (e == null) {
                 result.success(true)
-            }.addOnFailureListener { e: java.lang.Exception? ->
-                result.error(geofenceRemoveFailure.toString(), e?.message, e?.stackTrace)
+            } else {
+                result.error(removeErrorCode(e), e.message, e.stackTrace)
             }
+        }
     }
 
     private fun geofencingClient() : GeofencingClient = LocationServices.getGeofencingClient(context)

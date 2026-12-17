@@ -53,4 +53,7 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.3.0")
     androidTestImplementation("androidx.work:work-testing:2.9.1")
     androidTestImplementation("com.google.guava:guava:28.1-android")
+    // The plugin keeps these as `implementation`; tests that touch Play services types need them.
+    androidTestImplementation("com.google.android.gms:play-services-location:21.3.0")
+    androidTestImplementation("com.google.android.gms:play-services-maps:18.2.0")
 }

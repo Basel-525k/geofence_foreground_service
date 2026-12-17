@@ -1,7 +1,90 @@
 import Foundation
 import Flutter
 
+/// Runs a completion at most once: with the value passed to `finish`, or with `timeoutValue` if
+/// nobody called `finish` in time. Main thread only.
+final class TimedCompletion<Value> {
+    private var completion: ((Value) -> Void)?
+    private var timeoutWork: DispatchWorkItem?
+
+    init(timeout: TimeInterval, timeoutValue: Value, completion: @escaping (Value) -> Void) {
+        self.completion = completion
+        // Strong capture on purpose: the pending timeout must keep this alive until it fires.
+        let work = DispatchWorkItem { self.finish(timeoutValue) }
+        timeoutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
+    }
+
+    func finish(_ value: Value) {
+        guard let completion = completion else { return }
+        self.completion = nil
+        timeoutWork?.cancel()
+        timeoutWork = nil
+        completion(value)
+    }
+}
+
+/// The parts of a headless Flutter engine that running a trigger needs.
+protocol BackgroundSession: AnyObject {
+    func start(onCall: @escaping (FlutterMethodCall, @escaping FlutterResult) -> Void)
+    func invoke(_ method: String, arguments: Any?, result: @escaping FlutterResult)
+    func shutDown()
+}
+
+final class FlutterBackgroundSession: BackgroundSession {
+    private var engine: FlutterEngine?
+    private var channel: FlutterMethodChannel?
+    private let callbackInformation: FlutterCallbackInformation
+    private let registrantCallback: FlutterPluginRegistrantCallback?
+
+    init(
+        callbackInformation: FlutterCallbackInformation,
+        registrantCallback: FlutterPluginRegistrantCallback?
+    ) {
+        self.callbackInformation = callbackInformation
+        self.registrantCallback = registrantCallback
+    }
+
+    func start(onCall: @escaping (FlutterMethodCall, @escaping FlutterResult) -> Void) {
+        let engine = FlutterEngine(
+            name: "\(GeofenceForegroundServicePlugin.identifier).BackgroundFetch",
+            project: nil,
+            allowHeadlessExecution: true
+        )
+        self.engine = engine
+
+        engine.run(
+            withEntrypoint: callbackInformation.callbackName,
+            libraryURI: callbackInformation.callbackLibraryPath
+        )
+        registrantCallback?(engine)
+
+        let channel = FlutterMethodChannel(
+            name: BackgroundWorker.BackgroundChannel.name,
+            binaryMessenger: engine.binaryMessenger
+        )
+        channel.setMethodCallHandler { call, result in onCall(call, result) }
+        self.channel = channel
+    }
+
+    func invoke(_ method: String, arguments: Any?, result: @escaping FlutterResult) {
+        channel?.invokeMethod(method, arguments: arguments, result: result)
+    }
+
+    func shutDown() {
+        channel?.setMethodCallHandler(nil)
+        channel = nil
+        engine?.destroyContext()
+        engine = nil
+    }
+}
+
 class BackgroundWorker {
+    /// Upper bound for the Dart handler to answer, same as on Android. Without it a handler that
+    /// never completes (or a callback that never calls `handleTrigger`) would block the operation
+    /// forever and leak its engine.
+    private static let dartResponseTimeout: TimeInterval = 3 * 60
+
     let flutterPluginRegistrantCallback: FlutterPluginRegistrantCallback?
     private let zoneID: String
     private let triggerType: Int
@@ -16,7 +99,7 @@ class BackgroundWorker {
         self.flutterPluginRegistrantCallback = flutterPluginRegistrantCallback
     }
 
-    private struct BackgroundChannel {
+    fileprivate struct BackgroundChannel {
         static let name = "\(GeofenceForegroundServicePlugin.identifier)/background_geofence_foreground_service"
         static let initialized = "backgroundChannelInitialized"
         static let onResultSendCommand = "onResultSend"
@@ -44,31 +127,40 @@ class BackgroundWorker {
             callbackInfo: flutterCallbackInformation
         )
 
-        var flutterEngine: FlutterEngine? = FlutterEngine(
-            name: "\(GeofenceForegroundServicePlugin.identifier).BackgroundFetch",
-            project: nil,
-            allowHeadlessExecution: true
+        let session = FlutterBackgroundSession(
+            callbackInformation: flutterCallbackInformation,
+            registrantCallback: flutterPluginRegistrantCallback
         )
 
-        flutterEngine!.run(
-            withEntrypoint: flutterCallbackInformation.callbackName,
-            libraryURI: flutterCallbackInformation.callbackLibraryPath
-        )
-
-        flutterPluginRegistrantCallback?(flutterEngine!)
-
-        var backgroundMethodChannel: FlutterMethodChannel? = FlutterMethodChannel(
-            name: BackgroundChannel.name,
-            binaryMessenger: flutterEngine!.binaryMessenger
-        )
-
-        func cleanupFlutterResources() {
-            flutterEngine?.destroyContext()
-            backgroundMethodChannel = nil
-            flutterEngine = nil
+        run(session: session, timeout: BackgroundWorker.dartResponseTimeout) { result in
+            let taskSessionCompleter = Date()
+            debugHelper.showCompletedFetchNotification(
+                completedDate: taskSessionCompleter,
+                result: result,
+                elapsedTime: taskSessionCompleter.timeIntervalSince(taskSessionStart)
+            )
+            completionHandler(result)
         }
 
-        backgroundMethodChannel?.setMethodCallHandler { call, result in
+        return true
+    }
+
+    /// Runs one trigger in `session`. Shuts the session down and calls `completion` exactly once:
+    /// when Dart answers, or after `timeout`, whichever comes first. Main thread only.
+    func run(
+        session: BackgroundSession,
+        timeout: TimeInterval,
+        completion: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let taskCompletion = TimedCompletion<UIBackgroundFetchResult>(
+            timeout: timeout,
+            timeoutValue: .failed
+        ) { result in
+            session.shutDown()
+            completion(result)
+        }
+
+        session.start { [weak session] call, result in
             switch call.method {
             case BackgroundChannel.initialized:
                 result(true)    // Agree to Flutter's method invocation
@@ -78,30 +170,13 @@ class BackgroundWorker {
                     "ps.byshy.geofence.INPUT_DATA": "\(self.triggerType)"
                 ]
 
-                backgroundMethodChannel?.invokeMethod(
-                    BackgroundChannel.onResultSendCommand,
-                    arguments: arguments,
-                    result: { flutterResult in
-                        cleanupFlutterResources()
-                        let taskSessionCompleter = Date()
-                        let result: UIBackgroundFetchResult = (flutterResult as? Bool ?? false) ? .newData : .failed
-                        let taskDuration = taskSessionCompleter.timeIntervalSince(taskSessionStart)
-//                        logInfo("[\(String(describing: self))] \(#function) -> performBackgroundRequest.\(result) (finished in \(taskDuration.formatToSeconds()))")
-
-                        debugHelper.showCompletedFetchNotification(
-                            completedDate: taskSessionCompleter,
-                            result: result,
-                            elapsedTime: taskDuration
-                        )
-                        completionHandler(result)
-                    })
+                session?.invoke(BackgroundChannel.onResultSendCommand, arguments: arguments) { reply in
+                    taskCompletion.finish((reply as? Bool ?? false) ? .newData : .failed)
+                }
             default:
                 result(GFSError.unhandledMethod(call.method).asFlutterError)
-                cleanupFlutterResources()
-                completionHandler(UIBackgroundFetchResult.failed)
+                taskCompletion.finish(.failed)
             }
         }
-
-        return true
     }
 }

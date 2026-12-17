@@ -1,3 +1,18 @@
+## 1.6.0
+* Android: `addGeofenceZones` is all or nothing. If Play services rejects one of the zones, the zones already added by the call are removed and zones it replaced are put back (best effort)
+* Android: calls that add or remove zones run one at a time, in the order they were made
+* Android: a call to Play services that does not answer within 30 seconds fails instead of waiting forever. It cannot be cancelled, so it may still take effect later
+* Android: a zone with an `expirationDuration` is restored after a reboot or an app update with only the time it has left, and is removed once that time is up. Previously it came back with its full duration every time
+* iOS: a background trigger handler that does not complete within 3 minutes is stopped and reported as failed, as on Android. Previously it blocked until the app was killed
+* iOS: `removeGeofenceZone` returns true for a zone that is not being monitored, as on Android
+
+### Upgrading from 1.5.x
+No code changes are required, but check these:
+* **A batch over Android's limit of 100 geofences now adds none of its zones.** 1.5.0 added the zones up to the limit and returned `false`. If you relied on that, add the zones one by one or keep batches within the limit
+* **`removeGeofenceZone` on iOS no longer returns `false` for an unknown id.** If you used `false` to mean "not found", keep track of the ids yourself
+* **iOS handlers are limited to 3 minutes.** Move longer work out of `backgroundTriggerHandler`
+* **Zones with an expiry that were added with 1.5.0 or older** have no recorded registration time. On the first restore after the update they get their full duration once more, even if they had already expired, and count down normally from then on
+
 ## 1.5.0
 * Updates the minimum supported SDK version to Flutter 3.44/Dart 3.12.
 * Migrates to built-in Kotlin. The plugin no longer applies the Kotlin Gradle Plugin (KGP), so Flutter 3.47+ no longer prints the "plugins that apply Kotlin Gradle Plugin (KGP)" warning for it

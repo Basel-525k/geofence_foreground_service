@@ -204,6 +204,9 @@ final ok = await GeofenceForegroundService().addGeofenceZones(zones: [zoneA, zon
 ```
 
 Every zone is validated first, so an invalid zone (or a duplicate id) means nothing is registered.
+If registering one of the zones fails on Android, the zones already added by the call are rolled
+back, and a zone that the call replaced is put back. This is best effort, and an initial trigger
+may have fired before the failure.
 
 ## Platform differences
 
@@ -222,6 +225,10 @@ Every zone is validated first, so an invalid zone (or a duplicate id) means noth
 
 ## Behaviour worth knowing
 
+- On Android, `expirationDuration` counts from when you added the zone. A reboot or an app update
+  re-registers the zone for the time it has left, and removes it if it has already expired. A zone
+  saved by a plugin version that did not record when it was added gets its full duration once
+  more, counted from the first reboot or update after upgrading.
 - A zone with several coordinates is monitored as the **smallest circle that covers all of
   them**, widened by `polygonMarginMeters` (default 0), on both platforms. `radius` is ignored for
   such a zone (it must still be a number greater than 0). The polygon's outline is not used by the

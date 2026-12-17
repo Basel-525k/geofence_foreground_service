@@ -6,6 +6,9 @@ class BackgroundTaskOperation: Operation {
     private let zoneID: String
     private let triggerType: Int
 
+    /// Set by tests to stand in for running a `BackgroundWorker`.
+    var performOverride: ((@escaping (UIBackgroundFetchResult) -> Void) -> Void)?
+
     init(
         zoneID: String,
         triggerType: Int,
@@ -25,10 +28,9 @@ class BackgroundTaskOperation: Operation {
             flutterPluginRegistrantCallback: self.flutterPluginRegistrantCallback
         )
 
+        let perform = performOverride ?? { worker.performBackgroundRequest($0) }
         DispatchQueue.main.async {
-            worker.performBackgroundRequest { _ in
-                semaphore.signal()
-            }
+            perform { _ in semaphore.signal() }
         }
 
         semaphore.wait()

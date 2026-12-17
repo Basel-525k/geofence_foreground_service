@@ -7,15 +7,19 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
+import com.f2fk.geofence_foreground_service.models.Zone
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.ZoneCodec
+import com.f2fk.geofence_foreground_service.utils.ZoneRestore
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
+import com.google.android.gms.location.LocationServices
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Re-registers persisted zones. Google Play services drops geofences on reboot and on app
- * update, so without this a device restart silently stops all geofencing.
+ * update, so without this a device restart silently stops all geofencing. Zones with an expiry
+ * come back only for the time they have left; see [ZoneRestore].
  */
 object GeofenceRestorer {
     private const val TAG = "GeofenceRestorer"
@@ -58,16 +62,61 @@ object GeofenceRestorer {
                 return@forEach
             }
 
-            GeofenceRegistrar.register(appContext, zone) { success, code, message, _ ->
-                if (success) {
-                    Log.i(TAG, "Restored geofence $zoneId")
-                } else {
-                    Log.w(TAG, "Could not restore zone $zoneId ($code): $message")
-                }
+            ZoneRestore.restore(zone, backend(appContext), System::currentTimeMillis) {
                 if (remaining.decrementAndGet() == 0) {
                     restartServiceIfNeeded(appContext)
                     finish()
                 }
+            }
+        }
+    }
+
+    private fun backend(context: Context) = object : ZoneRestore.Backend {
+        override fun registeredAtMs(zoneId: String) =
+            SharedPreferenceHelper.getZoneRegisteredAt(context, zoneId)
+
+        override fun recordRegisteredAt(zoneId: String, registeredAtMs: Long) =
+            SharedPreferenceHelper.saveZoneRegisteredAt(context, zoneId, registeredAtMs)
+
+        override fun register(zone: Zone, expiresInMs: Long?, registeredAtMs: Long?, next: () -> Unit) {
+            GeofenceRegistrar.register(
+                context,
+                zone,
+                GeofenceRegistrar.Restoring.afterReboot(expiresInMs, registeredAtMs)
+            ) { success, code, message, _ ->
+                if (success) {
+                    Log.i(TAG, "Restored geofence ${zone.zoneId}")
+                } else {
+                    Log.w(TAG, "Could not restore zone ${zone.zoneId} ($code): $message")
+                }
+                next()
+            }
+        }
+
+        override fun remove(zoneId: String, next: () -> Unit) {
+            val stored = SharedPreferenceHelper.getStoredZones(context)[zoneId]
+            val registeredAt = SharedPreferenceHelper.getZoneRegisteredAt(context, zoneId)
+            GeofenceCalls.run(
+                GeofenceCalls.REMOVE,
+                listOf(zoneId),
+                start = { LocationServices.getGeofencingClient(context).removeGeofences(listOf(zoneId)) },
+                commit = {
+                    // The app may have registered the id again while this was in flight.
+                    if (SharedPreferenceHelper.getStoredZones(context)[zoneId] == stored &&
+                        SharedPreferenceHelper.getZoneRegisteredAt(context, zoneId) == registeredAt
+                    ) {
+                        SharedPreferenceHelper.removeRegisteredGeofenceZoneId(context, zoneId)
+                        SharedPreferenceHelper.removeStoredZone(context, zoneId)
+                    }
+                }
+            ) { e ->
+                if (e == null) {
+                    Log.i(TAG, "Removed expired geofence $zoneId")
+                } else {
+                    // State is kept, so the next restore tries again. It is never re-registered.
+                    Log.w(TAG, "Could not remove expired zone $zoneId", e)
+                }
+                next()
             }
         }
     }

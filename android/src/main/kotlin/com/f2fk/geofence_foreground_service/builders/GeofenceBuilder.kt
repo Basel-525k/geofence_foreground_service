@@ -6,7 +6,10 @@ import com.f2fk.geofence_foreground_service.models.Zone
 import com.f2fk.geofence_foreground_service.utils.zoneCircle
 import com.google.android.gms.location.Geofence
 
-class GeofenceBuilder(private val zone: Zone) : Builder<Geofence> {
+class GeofenceBuilder(
+    private val zone: Zone,
+    private val expirationDuration: Long? = zone.expirationDuration
+) : Builder<Geofence> {
     override fun build(): Geofence {
         val coordinates = requireNotNull(zone.coordinates) {
             "Zone ${zone.zoneId} must include at least one coordinate"
@@ -24,7 +27,7 @@ class GeofenceBuilder(private val zone: Zone) : Builder<Geofence> {
                 circle.center.longitude,
                 circle.radiusMeters.toFloat(),
             )
-            .setExpirationDuration(zone.expirationDuration ?: Geofence.NEVER_EXPIRE)
+            .setExpirationDuration(expirationDuration ?: Geofence.NEVER_EXPIRE)
             .setTransitionTypes(zone.triggers)
             .setLoiteringDelay(zone.dwellLoiteringDelay ?: 0)
         if (zone.notificationResponsivenessMs != null) {

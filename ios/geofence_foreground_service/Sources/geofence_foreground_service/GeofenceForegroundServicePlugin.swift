@@ -2,6 +2,14 @@ import Flutter
 import UIKit
 import CoreLocation
 
+/// The part of `CLLocationManager` that removing a zone needs, so tests can stand in for it.
+protocol RegionMonitoring: AnyObject {
+    var monitoredRegions: Set<CLRegion> { get }
+    func stopMonitoring(for region: CLRegion)
+}
+
+extension CLLocationManager: RegionMonitoring {}
+
 public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     static let identifier = "ps.byshy.geofence"
 
@@ -13,6 +21,10 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     }
 
     private var locationManager = CLLocationManager()
+
+    /// Set by tests. Removal goes through this; `nil` means `locationManager`.
+    var regionMonitorOverride: RegionMonitoring?
+    private var regionMonitor: RegionMonitoring { regionMonitorOverride ?? locationManager }
 
     /// iOS never delivers an event for the state a region is already in when monitoring starts.
     /// Zones added with an initial trigger are parked here until `didDetermineState` answers.
@@ -28,7 +40,7 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
 
     /// Zones this instance started monitoring. `monitoredRegions` is updated asynchronously by the
     /// OS, so right after an add it can still miss the new region; the union of both is the truth.
-    private var startedZoneIds: Set<String> = []
+    var startedZoneIds: Set<String> = []
 
     private var monitoredZoneIds: Set<String> {
         startedZoneIds.union(locationManager.monitoredRegions.map { $0.identifier })
@@ -161,15 +173,23 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
             }
 
             clearPendingInitialState(for: zoneId)
-            startedZoneIds.remove(zoneId)
+            let wasJustStarted = startedZoneIds.remove(zoneId) != nil
 
-            for region in locationManager.monitoredRegions where region.identifier == zoneId {
-                locationManager.stopMonitoring(for: region)
-                result(true)
-                return
+            if let region = regionMonitor.monitoredRegions.first(where: { $0.identifier == zoneId }) {
+                regionMonitor.stopMonitoring(for: region)
+            } else if wasJustStarted {
+                // Not in `monitoredRegions` yet. Core Location matches regions by identifier.
+                regionMonitor.stopMonitoring(
+                    for: CLCircularRegion(
+                        center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                        radius: 1,
+                        identifier: zoneId
+                    )
+                )
             }
 
-            result(false)
+            // Removing an id that is not monitored is a success, as on Android.
+            result(true)
         case "removeAllGeoFences":
             clearPendingInitialStates()
             startedZoneIds.removeAll()

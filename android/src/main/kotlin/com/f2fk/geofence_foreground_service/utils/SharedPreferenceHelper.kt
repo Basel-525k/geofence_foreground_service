@@ -20,6 +20,7 @@ object SharedPreferenceHelper {
     private const val STORED_ZONES_KEY = "stored_zones"
     private const val NEXT_REQUEST_CODE_KEY = "next_request_code"
     private const val REQUEST_CODE_KEY_PREFIX = "request_code_"
+    private const val REGISTERED_AT_KEY_PREFIX = "registered_at_"
     private const val SERVICE_ACTIVE_KEY = "service_active"
     private const val LOCATION_UPDATE_MODE_KEY = "location_update_mode"
 
@@ -69,11 +70,24 @@ object SharedPreferenceHelper {
     // ---- Persisted zones (re-registered after reboot / app update) -------------------------
 
     @Synchronized
-    fun saveStoredZone(ctx: Context, zoneId: String, zoneJson: String) {
+    fun saveStoredZone(ctx: Context, zoneId: String, zoneJson: String, registeredAtMs: Long?) {
         val prefs = ctx.prefs()
         val zones = org.json.JSONObject(prefs.getString(STORED_ZONES_KEY, null) ?: "{}")
         zones.put(zoneId, zoneJson)
-        prefs.edit().putString(STORED_ZONES_KEY, zones.toString()).apply()
+        val editor = prefs.edit().putString(STORED_ZONES_KEY, zones.toString())
+        val key = REGISTERED_AT_KEY_PREFIX + zoneId
+        if (registeredAtMs == null) editor.remove(key) else editor.putLong(key, registeredAtMs)
+        editor.apply()
+    }
+
+    fun getZoneRegisteredAt(ctx: Context, zoneId: String): Long? {
+        val prefs = ctx.prefs()
+        val key = REGISTERED_AT_KEY_PREFIX + zoneId
+        return if (prefs.contains(key)) prefs.getLong(key, 0) else null
+    }
+
+    fun saveZoneRegisteredAt(ctx: Context, zoneId: String, registeredAtMs: Long) {
+        ctx.prefs().edit().putLong(REGISTERED_AT_KEY_PREFIX + zoneId, registeredAtMs).apply()
     }
 
     @Synchronized
@@ -84,13 +98,16 @@ object SharedPreferenceHelper {
         prefs.edit()
             .putString(STORED_ZONES_KEY, zones.toString())
             .remove(REQUEST_CODE_KEY_PREFIX + zoneId)
+            .remove(REGISTERED_AT_KEY_PREFIX + zoneId)
             .apply()
     }
 
     fun clearStoredZones(ctx: Context) {
         val prefs = ctx.prefs()
         val editor = prefs.edit().remove(STORED_ZONES_KEY)
-        prefs.all.keys.filter { it.startsWith(REQUEST_CODE_KEY_PREFIX) }.forEach { editor.remove(it) }
+        prefs.all.keys
+            .filter { it.startsWith(REQUEST_CODE_KEY_PREFIX) || it.startsWith(REGISTERED_AT_KEY_PREFIX) }
+            .forEach { editor.remove(it) }
         editor.apply()
     }
 
