@@ -162,11 +162,7 @@ void main() {
 
       expect(
         await service.addGeofenceZone(
-          zone: Zone(
-            id: 'ok',
-            radius: 10,
-            coordinates: [],
-          ),
+          zone: Zone(id: 'ok', radius: 10, coordinates: []),
         ),
         false,
       );
@@ -174,31 +170,20 @@ void main() {
 
       expect(
         await service.addGeofenceZone(
-          zone: Zone(
-            id: 'ok',
-            radius: -1,
-            coordinates: [LatLng.degree(0, 0)],
-          ),
+          zone: Zone(id: 'ok', radius: -1, coordinates: [LatLng.degree(0, 0)]),
         ),
         false,
       );
       expect(
         await service.addGeofenceZone(
-          zone: Zone(
-            id: '',
-            radius: 10,
-            coordinates: [LatLng.degree(0, 0)],
-          ),
+          zone: Zone(id: '', radius: 10, coordinates: [LatLng.degree(0, 0)]),
         ),
         false,
       );
     });
 
     test('remove and stop behavior with fake', () async {
-      expect(
-        await service.removeGeofenceZone(zoneId: 'missing'),
-        false,
-      );
+      expect(await service.removeGeofenceZone(zoneId: 'missing'), false);
       expect(await service.stopGeofencingService(), false);
     });
   });

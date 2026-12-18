@@ -59,8 +59,10 @@ void main() {
       expect(zone.toJson()['fence_initial_trigger'], 3);
 
       final restored = Zone.fromJson(zone.toJson());
-      expect(restored.initialTriggers,
-          [GeofenceEventType.enter, GeofenceEventType.exit]);
+      expect(restored.initialTriggers, [
+        GeofenceEventType.enter,
+        GeofenceEventType.exit,
+      ]);
       expect(restored.initialTrigger, GeofenceEventType.enter);
     });
 
@@ -96,7 +98,7 @@ void main() {
         coordinates: [
           LatLng.degree(1, 2),
           LatLng.degree(1, 3),
-          LatLng.degree(2, 3)
+          LatLng.degree(2, 3),
         ],
       );
       expect(zone.polygonMarginMeters, 0);
@@ -110,7 +112,7 @@ void main() {
         coordinates: [
           LatLng.degree(1, 2),
           LatLng.degree(1, 3),
-          LatLng.degree(2, 3)
+          LatLng.degree(2, 3),
         ],
         polygonMarginMeters: 25,
       );

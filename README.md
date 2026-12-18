@@ -1,6 +1,6 @@
 # geofence_foreground_service
 
-![Flutter Version](https://img.shields.io/badge/flutter-%3E%3D3.3.0-blue.svg)
+![Flutter Version](https://img.shields.io/badge/flutter-%3E%3D3.44.0-blue.svg)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-android-lightgrey.svg)
 ![Platform](https://img.shields.io/badge/platform-ios-lightgrey.svg)
@@ -28,8 +28,6 @@ Android|iOS
 
 ### 🔧 Android Setup
 
-- Enable MultiDex, you can check how to do
-  so [here](https://docs.flutter.dev/deployment/android#enabling-multidex-support)
 - The plugin's manifest already declares the service, the boot receiver and the permissions
   (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `ACCESS_FINE_LOCATION`,
   `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`, `POST_NOTIFICATIONS`,
@@ -45,9 +43,10 @@ Android|iOS
 
 ### 🔧 iOS Setup
 
-- Navigate to the Podfile and make sure to set the iOS version to 12+
+- Set the iOS version to 13 or newer, or to your Flutter version's own minimum if that is higher.
+  If your app uses CocoaPods, set it in the Podfile too
 ```
-platform :ios, '12.0'
+platform :ios, '13.0'
 ```
 - Make sure to add the following permission to your Info.plist
 ```
@@ -66,6 +65,9 @@ platform :ios, '12.0'
 Define the method that will handle the Geofence triggers
 
 ```dart
+import 'dart:developer';
+
+import 'package:geofence_foreground_service/constants/geofence_event_type.dart';
 import 'package:geofence_foreground_service/exports.dart';
 import 'package:geofence_foreground_service/geofence_foreground_service.dart';
 import 'package:geofence_foreground_service/models/zone.dart';
@@ -93,14 +95,18 @@ void callbackDispatcher() async {
 }
 ```
 
+Return `true` when the work succeeded. The handler has **3 minutes** to complete on both platforms,
+after which it is stopped and counts as failed. Returning `false` makes Android run the handler
+again later; iOS does not retry.
+
 Then create an instance of the plugin to initiate it and assign GeoFences to it
 
 ```dart
 final List<LatLng> timesSquarePolygon = [
-  const LatLng(40.758078, -73.985640),
-  const LatLng(40.757983, -73.985417),
-  const LatLng(40.757881, -73.985493),
-  const LatLng(40.757956, -73.985688),
+  LatLng.degree(40.758078, -73.985640),
+  LatLng.degree(40.757983, -73.985417),
+  LatLng.degree(40.757881, -73.985493),
+  LatLng.degree(40.757956, -73.985688),
 ];
 
 Future<void> initPlatformState() async {
@@ -125,7 +131,7 @@ Future<void> initPlatformState() async {
           GeofenceEventType.dwell,
           GeofenceEventType.enter,
           GeofenceEventType.exit
-        ], // Currently, only available on Android
+        ], // iOS supports enter and exit only
         expirationDuration: const Duration(days: 1), // Currently, only available on Android
         dwellLoiteringDelay: const Duration(hours: 1), // Currently, only available on Android
         // Report the state the device is already in when the zone is added:
@@ -211,13 +217,31 @@ If registering one of the zones fails on Android, the zones already added by the
 back, and a zone that the call replaced is put back. This is best effort, and an initial trigger
 may have fired before the failure.
 
+## Removing zones and stopping the service
+
+```dart
+final plugin = GeofenceForegroundService();
+
+await plugin.removeGeofenceZone(zoneId: 'zone#1_id');
+await plugin.removeAllGeoFences();
+
+final isRunning = await plugin.isForegroundServiceRunning();
+await plugin.stopGeofencingService();
+```
+
+`removeGeofenceZone` also returns `true` for an id that is not being monitored.
+
+**Stopping the service does not remove the zones.** They stay registered and can still trigger
+`backgroundTriggerHandler`, and on Android such an event can bring the foreground notification
+back. To stop geofencing completely, call `removeAllGeoFences` as well.
+
 ## Platform differences
 
 | Feature                                              | Android | iOS                     |
 |------------------------------------------------------|---------|-------------------------|
 | Enter / exit events                                  | ✅      | ✅                      |
 | Dwell event (`dwellLoiteringDelay`)                  | ✅      | ❌ ignored              |
-| `triggers`                                           | ✅      | enter and exit only     |
+| `triggers`                                           | ✅      | enter and exit only; a zone with only `dwell` is rejected |
 | `initialTrigger` / `initialTriggers`                 | ✅      | ✅ (enter / exit)       |
 | `locationUpdateMode`                                 | ✅      | ✅                      |
 | `expirationDuration`                                 | ✅      | ❌ ignored              |
@@ -251,8 +275,27 @@ may have fired before the failure.
   transition or when the app is opened. Geofence registrations themselves are unaffected.
 - The background location permission is required on Android. If it is revoked, the service stops
   and posts a "Permission Required" notification.
-- Methods resolve to `false` (and log the reason with `dart:developer`) for invalid input
-  instead of throwing.
+- Methods resolve to `false` (and log the reason with `dart:developer`) instead of throwing, both
+  for invalid input and when the platform call fails, for example because of a missing permission
+  or the zone limit.
+- On Android, adding or removing a zone fails if Google Play services does not answer within 30
+  seconds. The request cannot be cancelled, so it may still take effect later.
+
+## Upgrading from 1.5.x
+
+No code changes are required, but check these:
+
+- **Tests that mock the old method channels** get no calls any more, because the plugin now uses
+  typed messages. Mock `GeofenceForegroundServicePlatform.instance` instead.
+- **A batch over Android's limit of 100 zones adds none of them.** Before, the zones up to the
+  limit were added and the call returned `false`.
+- **`removeGeofenceZone` on iOS returns `true` for an unknown id**, as on Android. Keep track of
+  the ids yourself if you used `false` to mean "not found".
+- **iOS handlers are limited to 3 minutes**, as on Android.
+- **Android zones with an `expirationDuration`** added with 1.5.0 or older get their full duration
+  once more on the first restore after the update, even if they had already expired.
+
+See the [changelog](CHANGELOG.md) for the full list.
 
 ## Upgrading from 1.3.x
 

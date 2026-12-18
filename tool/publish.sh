@@ -41,6 +41,11 @@ podspec_version="$(sed -n "s/^[[:space:]]*s.version[[:space:]]*=[[:space:]]*'\(.
 
 tool/check_pigeon.sh || fail "the generated pigeon code is out of date"
 
+# pub.dev takes 10 points off for unformatted files. Runs after check_pigeon.sh, which makes sure
+# the package config exists: the formatter reads the language version from it.
+dart format --output=none --set-exit-if-changed . ||
+  fail "some Dart files are not formatted. Run 'dart format .' and commit the result."
+
 name="$(sed -n 's/^name:[[:space:]]*//p' pubspec.yaml | tr -d '[:space:]')"
 published="$(curl -fsS "https://pub.dev/api/packages/$name" |
   python3 -c 'import json,sys; print("\n".join(v["version"] for v in json.load(sys.stdin)["versions"]))')" ||

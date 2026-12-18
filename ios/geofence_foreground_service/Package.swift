@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
   name: "geofence_foreground_service",
   platforms: [
-    .iOS("12.0")
+    .iOS("13.0")
   ],
   products: [
     .library(name: "geofence-foreground-service", targets: ["geofence_foreground_service"])

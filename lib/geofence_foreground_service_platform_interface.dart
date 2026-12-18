@@ -39,7 +39,8 @@ abstract class GeofenceForegroundServicePlatform extends PlatformInterface {
     LocationUpdateMode locationUpdateMode = LocationUpdateMode.highAccuracy,
   }) {
     throw UnimplementedError(
-        'startGeofencingService() has not been implemented.');
+      'startGeofencingService() has not been implemented.',
+    );
   }
 
   void handleTrigger({
@@ -50,29 +51,25 @@ abstract class GeofenceForegroundServicePlatform extends PlatformInterface {
 
   Future<bool> stopGeofencingService() {
     throw UnimplementedError(
-        'stopGeofencingService() has not been implemented.');
+      'stopGeofencingService() has not been implemented.',
+    );
   }
 
   Future<bool> isForegroundServiceRunning() {
     throw UnimplementedError(
-        'isForegroundServiceRunning() has not been implemented.');
+      'isForegroundServiceRunning() has not been implemented.',
+    );
   }
 
-  Future<bool> addGeofence({
-    required Zone zone,
-  }) {
+  Future<bool> addGeofence({required Zone zone}) {
     throw UnimplementedError('addGeofence() has not been implemented.');
   }
 
-  Future<bool> addGeoFences({
-    required List<Zone> zones,
-  }) {
+  Future<bool> addGeoFences({required List<Zone> zones}) {
     throw UnimplementedError('addGeoFences() has not been implemented.');
   }
 
-  Future<bool> removeGeofence({
-    required String zoneId,
-  }) {
+  Future<bool> removeGeofence({required String zoneId}) {
     throw UnimplementedError('removeGeofence() has not been implemented.');
   }
 

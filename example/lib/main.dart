@@ -103,8 +103,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content:
-              Text('Permissions not granted. Please enable them in settings.'),
+          content: Text(
+            'Permissions not granted. Please enable them in settings.',
+          ),
           backgroundColor: Colors.red,
         ),
       );
@@ -225,7 +226,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         triggers: [
           GeofenceEventType.dwell,
           GeofenceEventType.enter,
-          GeofenceEventType.exit
+          GeofenceEventType.exit,
         ],
         expirationDuration: const Duration(days: 1),
         dwellLoiteringDelay: const Duration(hours: 1),
@@ -262,20 +263,20 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       home: Scaffold(
-        appBar: AppBar(
-          title: const Text('Plugin example app'),
-        ),
+        appBar: AppBar(title: const Text('Plugin example app')),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               ElevatedButton(
-                  onPressed: _createLondonGeofence,
-                  child: const Text('Create Circular London Geofence')),
+                onPressed: _createLondonGeofence,
+                child: const Text('Create Circular London Geofence'),
+              ),
               const SizedBox(height: 30),
               ElevatedButton(
-                  onPressed: _createTimesSquarePolygonGeofence,
-                  child: const Text('Create Polygon Times Square Geofence')),
+                onPressed: _createTimesSquarePolygonGeofence,
+                child: const Text('Create Polygon Times Square Geofence'),
+              ),
             ],
           ),
         ),

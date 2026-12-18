@@ -403,22 +403,24 @@ void main() {
     expect(readyCalls, 1);
   });
 
-  test('handleTrigger passes the zone and event and answers with the result',
-      () async {
-    final received = <String>[];
-    var answer = true;
-    platform.handleTrigger(
-      backgroundTriggerHandler: (zoneId, triggerType) async {
-        received.add('$zoneId:${triggerType.name}');
-        return answer;
-      },
-    );
+  test(
+    'handleTrigger passes the zone and event and answers with the result',
+    () async {
+      final received = <String>[];
+      var answer = true;
+      platform.handleTrigger(
+        backgroundTriggerHandler: (zoneId, triggerType) async {
+          received.add('$zoneId:${triggerType.name}');
+          return answer;
+        },
+      );
 
-    expect(await sendTrigger('zone-a', '1'), [true]);
-    answer = false;
-    expect(await sendTrigger('zone-b', '2'), [false]);
-    expect(received, ['zone-a:enter', 'zone-b:exit']);
-  });
+      expect(await sendTrigger('zone-a', '1'), [true]);
+      answer = false;
+      expect(await sendTrigger('zone-b', '2'), [false]);
+      expect(received, ['zone-a:enter', 'zone-b:exit']);
+    },
+  );
 
   test('handleTrigger maps the event type as before', () async {
     final received = <GeofenceEventType>[];
@@ -441,28 +443,32 @@ void main() {
     ]);
   });
 
-  test('handleTrigger answers false to a trigger without an event type',
-      () async {
-    var handlerCalls = 0;
-    platform.handleTrigger(
-      backgroundTriggerHandler: (zoneId, triggerType) async {
-        handlerCalls++;
-        return true;
-      },
-    );
+  test(
+    'handleTrigger answers false to a trigger without an event type',
+    () async {
+      var handlerCalls = 0;
+      platform.handleTrigger(
+        backgroundTriggerHandler: (zoneId, triggerType) async {
+          handlerCalls++;
+          return true;
+        },
+      );
 
-    expect(await sendTrigger('z', null), [false]);
-    expect(handlerCalls, 0);
-  });
+      expect(await sendTrigger('z', null), [false]);
+      expect(handlerCalls, 0);
+    },
+  );
 
-  test('a handler that throws is reported to the native side as an error',
-      () async {
-    platform.handleTrigger(
-      backgroundTriggerHandler: (zoneId, triggerType) async =>
-          throw StateError('boom'),
-    );
+  test(
+    'a handler that throws is reported to the native side as an error',
+    () async {
+      platform.handleTrigger(
+        backgroundTriggerHandler: (zoneId, triggerType) async =>
+            throw StateError('boom'),
+      );
 
-    final reply = await sendTrigger('z', '1');
-    expect(reply, hasLength(3));
-  });
+      final reply = await sendTrigger('z', '1');
+      expect(reply, hasLength(3));
+    },
+  );
 }

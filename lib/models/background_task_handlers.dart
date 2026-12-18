@@ -4,7 +4,5 @@ import '../constants/geofence_event_type.dart';
 /// You should return whether the task ran successfully or not.
 ///
 /// [zoneId] Returns the value you provided when registering the geofence.
-typedef BackgroundTriggerHandler = Future<bool> Function(
-  String zoneId,
-  GeofenceEventType triggerType,
-);
+typedef BackgroundTriggerHandler =
+    Future<bool> Function(String zoneId, GeofenceEventType triggerType);

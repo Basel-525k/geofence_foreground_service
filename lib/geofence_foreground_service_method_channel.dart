@@ -82,7 +82,8 @@ class MethodChannelGeofenceForegroundService
     DartPluginRegistrant.ensureInitialized();
 
     GeofenceBackgroundFlutterApi.setUp(
-        _TriggerReceiver(backgroundTriggerHandler));
+      _TriggerReceiver(backgroundTriggerHandler),
+    );
 
     // Not awaited, as before: the native side starts the trigger when it gets this call.
     unawaited(_backgroundHostApi.backgroundChannelInitialized());
@@ -91,44 +92,42 @@ class MethodChannelGeofenceForegroundService
   /// This method is used to stop the geofencing foreground service
   @override
   Future<bool> stopGeofencingService() => _invokeBool(
-        'stopGeofencingService_failure',
-        _hostApi.stopGeofencingService,
-      );
+    'stopGeofencingService_failure',
+    _hostApi.stopGeofencingService,
+  );
 
   /// This method is used to check if the geofencing foreground service is running
   @override
   Future<bool> isForegroundServiceRunning() => _invokeBool(
-        'isForegroundServiceRunning_failure',
-        _hostApi.isForegroundServiceRunning,
-      );
+    'isForegroundServiceRunning_failure',
+    _hostApi.isForegroundServiceRunning,
+  );
 
   /// This method is used to add a geofence area
   @override
   Future<bool> addGeofence({required Zone zone}) => _invokeBool(
-        'addGeofence_failure',
-        () => _hostApi.addGeofence(zoneToMessage(zone)),
-      );
+    'addGeofence_failure',
+    () => _hostApi.addGeofence(zoneToMessage(zone)),
+  );
 
   /// This method is used to add several geofence areas in one call
   @override
   Future<bool> addGeoFences({required List<Zone> zones}) => _invokeBool(
-        'addGeoFences_failure',
-        () => _hostApi.addGeoFences(zones.map(zoneToMessage).toList()),
-      );
+    'addGeoFences_failure',
+    () => _hostApi.addGeoFences(zones.map(zoneToMessage).toList()),
+  );
 
   /// This method is used to remove a geofence area
   @override
   Future<bool> removeGeofence({required String zoneId}) => _invokeBool(
-        'removeGeofence_failure',
-        () => _hostApi.removeGeofence(zoneId),
-      );
+    'removeGeofence_failure',
+    () => _hostApi.removeGeofence(zoneId),
+  );
 
   /// This method is used to remove all geofence areas
   @override
-  Future<bool> removeAllGeoFences() => _invokeBool(
-        'removeAllGeoFences_failure',
-        _hostApi.removeAllGeoFences,
-      );
+  Future<bool> removeAllGeoFences() =>
+      _invokeBool('removeAllGeoFences_failure', _hostApi.removeAllGeoFences);
 }
 
 class _TriggerReceiver implements GeofenceBackgroundFlutterApi {

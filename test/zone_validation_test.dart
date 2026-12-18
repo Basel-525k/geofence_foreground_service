@@ -17,13 +17,12 @@ void main() {
     double radius = 100,
     List<LatLng>? coordinates,
     double polygonMarginMeters = 0,
-  }) =>
-      Zone(
-        id: id,
-        radius: radius,
-        coordinates: coordinates ?? [LatLng.degree(10, 20)],
-        polygonMarginMeters: polygonMarginMeters,
-      );
+  }) => Zone(
+    id: id,
+    radius: radius,
+    coordinates: coordinates ?? [LatLng.degree(10, 20)],
+    polygonMarginMeters: polygonMarginMeters,
+  );
 
   setUp(() async {
     fake = FakeGeofenceForegroundServicePlatform();
@@ -38,25 +37,35 @@ void main() {
 
   group('addGeofenceZone validation', () {
     test('rejects a negative or non-finite polygon margin', () async {
-      expect(await service.addGeofenceZone(zone: zone(polygonMarginMeters: -1)),
-          isFalse);
       expect(
-          await service.addGeofenceZone(
-              zone: zone(polygonMarginMeters: double.nan)),
-          isFalse);
+        await service.addGeofenceZone(zone: zone(polygonMarginMeters: -1)),
+        isFalse,
+      );
       expect(
-          await service.addGeofenceZone(
-              zone: zone(polygonMarginMeters: double.infinity)),
-          isFalse);
+        await service.addGeofenceZone(
+          zone: zone(polygonMarginMeters: double.nan),
+        ),
+        isFalse,
+      );
+      expect(
+        await service.addGeofenceZone(
+          zone: zone(polygonMarginMeters: double.infinity),
+        ),
+        isFalse,
+      );
     });
 
     test('accepts a margin of 0 or more', () async {
-      expect(await service.addGeofenceZone(zone: zone(polygonMarginMeters: 0)),
-          isTrue);
       expect(
-          await service.addGeofenceZone(
-              zone: zone(id: 'b', polygonMarginMeters: 40)),
-          isTrue);
+        await service.addGeofenceZone(zone: zone(polygonMarginMeters: 0)),
+        isTrue,
+      );
+      expect(
+        await service.addGeofenceZone(
+          zone: zone(id: 'b', polygonMarginMeters: 40),
+        ),
+        isTrue,
+      );
     });
 
     test('accepts a valid zone', () async {
@@ -68,22 +77,28 @@ void main() {
       expect(await service.addGeofenceZone(zone: zone(id: '  ')), isFalse);
       expect(await service.addGeofenceZone(zone: zone(radius: 0)), isFalse);
       expect(await service.addGeofenceZone(zone: zone(radius: -5)), isFalse);
-      expect(await service.addGeofenceZone(zone: zone(radius: double.nan)),
-          isFalse);
-      expect(await service.addGeofenceZone(zone: zone(radius: double.infinity)),
-          isFalse);
+      expect(
+        await service.addGeofenceZone(zone: zone(radius: double.nan)),
+        isFalse,
+      );
+      expect(
+        await service.addGeofenceZone(zone: zone(radius: double.infinity)),
+        isFalse,
+      );
       expect(fake.registeredZoneIds, isEmpty);
     });
 
     test('rejects out-of-range coordinates', () async {
       expect(
         await service.addGeofenceZone(
-            zone: zone(coordinates: [LatLng.degree(91, 0)])),
+          zone: zone(coordinates: [LatLng.degree(91, 0)]),
+        ),
         isFalse,
       );
       expect(
         await service.addGeofenceZone(
-            zone: zone(coordinates: [LatLng.degree(0, 181)])),
+          zone: zone(coordinates: [LatLng.degree(0, 181)]),
+        ),
         isFalse,
       );
       expect(fake.registeredZoneIds, isEmpty);
@@ -93,7 +108,10 @@ void main() {
   group('addGeofenceZones', () {
     test('registers every zone', () async {
       final ok = await service.addGeofenceZones(
-        zones: [zone(id: 'a'), zone(id: 'b')],
+        zones: [
+          zone(id: 'a'),
+          zone(id: 'b'),
+        ],
       );
 
       expect(ok, isTrue);
@@ -107,7 +125,10 @@ void main() {
 
     test('registers nothing when one zone is invalid', () async {
       final ok = await service.addGeofenceZones(
-        zones: [zone(id: 'a'), zone(id: 'b', radius: -1)],
+        zones: [
+          zone(id: 'a'),
+          zone(id: 'b', radius: -1),
+        ],
       );
 
       expect(ok, isFalse);
@@ -116,7 +137,10 @@ void main() {
 
     test('rejects duplicate ids', () async {
       final ok = await service.addGeofenceZones(
-        zones: [zone(id: 'a'), zone(id: 'a')],
+        zones: [
+          zone(id: 'a'),
+          zone(id: 'a'),
+        ],
       );
 
       expect(ok, isFalse);
@@ -124,11 +148,13 @@ void main() {
     });
   });
 
-  test('removeGeofenceZone rejects a blank id without calling the platform',
-      () async {
-    await service.addGeofenceZone(zone: zone());
+  test(
+    'removeGeofenceZone rejects a blank id without calling the platform',
+    () async {
+      await service.addGeofenceZone(zone: zone());
 
-    expect(await service.removeGeofenceZone(zoneId: ' '), isFalse);
-    expect(fake.registeredZoneIds, {'z'});
-  });
+      expect(await service.removeGeofenceZone(zoneId: ' '), isFalse);
+      expect(fake.registeredZoneIds, {'z'});
+    },
+  );
 }

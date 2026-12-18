@@ -33,14 +33,18 @@ void callbackDispatcher() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const Center(
-    child: Text('restart scenario', textDirection: TextDirection.ltr),
-  ));
+  runApp(
+    const Center(
+      child: Text('restart scenario', textDirection: TextDirection.ltr),
+    ),
+  );
 
   final data = Directory.systemTemp.parent.path;
-  final marker = File(Platform.isIOS
-      ? '$data/Library/restart_scenario_ready'
-      : '$data/restart_scenario_ready');
+  final marker = File(
+    Platform.isIOS
+        ? '$data/Library/restart_scenario_ready'
+        : '$data/restart_scenario_ready',
+  );
   if (marker.existsSync()) {
     // ignore: avoid_print
     print('SCENARIO_RELAUNCHED');

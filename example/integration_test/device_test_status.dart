@@ -36,8 +36,10 @@ class DeviceTestStatus extends ChangeNotifier {
     if (!ok) failures.add(test);
     waitingUntil = null;
     step = ok ? 'passed' : 'FAILED';
-    _log('${ok ? 'PASS' : 'FAIL'} $testNumber/$total: $test '
-        '(passed $passed, failed $failed)');
+    _log(
+      '${ok ? 'PASS' : 'FAIL'} $testNumber/$total: $test '
+      '(passed $passed, failed $failed)',
+    );
     notifyListeners();
   }
 
@@ -79,7 +81,11 @@ final status = DeviceTestStatus();
 class TrackedService {
   final _plugin = GeofenceForegroundService();
 
-  Future<bool> _track(String what, Future<bool> call, void Function() onTrue) async {
+  Future<bool> _track(
+    String what,
+    Future<bool> call,
+    void Function() onTrue,
+  ) async {
     final ok = await call;
     if (ok) status.zonesChanged((_) => onTrue());
     status.setStep('$what -> $ok');
@@ -95,21 +101,20 @@ class TrackedService {
     bool isInDebugMode = false,
     NotificationIconData? notificationIconData,
     LocationUpdateMode locationUpdateMode = LocationUpdateMode.highAccuracy,
-  }) =>
-      _track(
-        'start service (${locationUpdateMode.name})',
-        _plugin.startGeofencingService(
-          notificationChannelId: notificationChannelId,
-          contentTitle: contentTitle,
-          contentText: contentText,
-          serviceId: serviceId,
-          callbackDispatcher: callbackDispatcher,
-          isInDebugMode: isInDebugMode,
-          notificationIconData: notificationIconData,
-          locationUpdateMode: locationUpdateMode,
-        ),
-        () {},
-      );
+  }) => _track(
+    'start service (${locationUpdateMode.name})',
+    _plugin.startGeofencingService(
+      notificationChannelId: notificationChannelId,
+      contentTitle: contentTitle,
+      contentText: contentText,
+      serviceId: serviceId,
+      callbackDispatcher: callbackDispatcher,
+      isInDebugMode: isInDebugMode,
+      notificationIconData: notificationIconData,
+      locationUpdateMode: locationUpdateMode,
+    ),
+    () {},
+  );
 
   Future<bool> stopGeofencingService() =>
       _track('stop service', _plugin.stopGeofencingService(), () {});
@@ -121,28 +126,28 @@ class TrackedService {
   }
 
   Future<bool> addGeofenceZone({required Zone zone}) => _track(
-        'add zone ${zone.id}',
-        _plugin.addGeofenceZone(zone: zone),
-        () => status.zones.add(zone.id),
-      );
+    'add zone ${zone.id}',
+    _plugin.addGeofenceZone(zone: zone),
+    () => status.zones.add(zone.id),
+  );
 
   Future<bool> addGeofenceZones({required List<Zone> zones}) => _track(
-        'add ${zones.length} zones',
-        _plugin.addGeofenceZones(zones: zones),
-        () => status.zones.addAll(zones.map((z) => z.id)),
-      );
+    'add ${zones.length} zones',
+    _plugin.addGeofenceZones(zones: zones),
+    () => status.zones.addAll(zones.map((z) => z.id)),
+  );
 
   Future<bool> removeGeofenceZone({required String zoneId}) => _track(
-        'remove zone $zoneId',
-        _plugin.removeGeofenceZone(zoneId: zoneId),
-        () => status.zones.remove(zoneId),
-      );
+    'remove zone $zoneId',
+    _plugin.removeGeofenceZone(zoneId: zoneId),
+    () => status.zones.remove(zoneId),
+  );
 
   Future<bool> removeAllGeoFences() => _track(
-        'remove all zones',
-        _plugin.removeAllGeoFences(),
-        () => status.zones.clear(),
-      );
+    'remove all zones',
+    _plugin.removeAllGeoFences(),
+    () => status.zones.clear(),
+  );
 }
 
 class DeviceTestStatusView extends StatefulWidget {
@@ -178,24 +183,35 @@ class _DeviceTestStatusViewState extends State<DeviceTestStatusView> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Test ${status.testNumber} of ${status.total}',
-            style: theme.labelLarge),
+        Text(
+          'Test ${status.testNumber} of ${status.total}',
+          style: theme.labelLarge,
+        ),
         Text(status.test, style: theme.titleMedium),
         const SizedBox(height: 8),
-        Text('Passed ${status.passed}   Failed ${status.failed}',
-            style: theme.bodyLarge?.copyWith(
-                color: status.failed > 0 ? Colors.red : Colors.green)),
+        Text(
+          'Passed ${status.passed}   Failed ${status.failed}',
+          style: theme.bodyLarge?.copyWith(
+            color: status.failed > 0 ? Colors.red : Colors.green,
+          ),
+        ),
         const Divider(),
         _row('Now', status.step),
         if (left != null && !left.isNegative)
-          _row('Waiting', 'up to ${left.inMinutes}:'
-              '${(left.inSeconds % 60).toString().padLeft(2, '0')} more'),
+          _row(
+            'Waiting',
+            'up to ${left.inMinutes}:'
+                '${(left.inSeconds % 60).toString().padLeft(2, '0')} more',
+          ),
         _row('Device at', status.location),
-        _row('Zones', zones.isEmpty
-            ? 'none'
-            : zones.length > 12
-                ? '${zones.length} zones'
-                : zones.join(', ')),
+        _row(
+          'Zones',
+          zones.isEmpty
+              ? 'none'
+              : zones.length > 12
+              ? '${zones.length} zones'
+              : zones.join(', '),
+        ),
         const Divider(),
         Text('Events this test', style: theme.titleSmall),
         if (status.events.isEmpty) const Text('none yet'),
@@ -203,20 +219,22 @@ class _DeviceTestStatusViewState extends State<DeviceTestStatusView> {
         if (status.failures.isNotEmpty) ...[
           const Divider(),
           Text('Failed so far', style: theme.titleSmall),
-          ...status.failures.map((f) => Text(f, style: const TextStyle(color: Colors.red))),
+          ...status.failures.map(
+            (f) => Text(f, style: const TextStyle(color: Colors.red)),
+          ),
         ],
       ],
     );
   }
 
   Widget _row(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(width: 90, child: Text(label)),
-            Expanded(child: Text(value)),
-          ],
-        ),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(width: 90, child: Text(label)),
+        Expanded(child: Text(value)),
+      ],
+    ),
+  );
 }

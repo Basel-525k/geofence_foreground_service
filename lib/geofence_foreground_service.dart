@@ -88,17 +88,13 @@ class GeofenceForegroundService {
   /// Parameters:
   ///   - zone (Zone, required): The geofence zone configuration to add.
   /// Returns: A `Future<bool>` that resolves to true if the zone was added successfully; otherwise, false.
-  Future<bool> addGeofenceZone({
-    required Zone zone,
-  }) {
+  Future<bool> addGeofenceZone({required Zone zone}) {
     final problem = _validateZone(zone);
     if (problem != null) {
       log(problem, name: 'addGeofenceZone_invalid');
       return Future<bool>.value(false);
     }
-    return GeofenceForegroundServicePlatform.instance.addGeofence(
-      zone: zone,
-    );
+    return GeofenceForegroundServicePlatform.instance.addGeofence(zone: zone);
   }
 
   /// Adds several geofence zones in one call.
@@ -114,9 +110,7 @@ class GeofenceForegroundService {
   /// Parameters:
   ///   - zones (`List<Zone>`, required): The geofence zones to add.
   /// Returns: A `Future<bool>` that resolves to true if all zones were added successfully; otherwise, false.
-  Future<bool> addGeofenceZones({
-    required List<Zone> zones,
-  }) {
+  Future<bool> addGeofenceZones({required List<Zone> zones}) {
     if (zones.isEmpty) {
       return Future<bool>.value(true);
     }
@@ -145,9 +139,7 @@ class GeofenceForegroundService {
   ///   - zoneId (String, required): The ID of the geofence zone to remove.
   /// Returns: A `Future<bool>` that resolves to true if the zone was removed or
   ///   was not being monitored in the first place; false if removal failed.
-  Future<bool> removeGeofenceZone({
-    required String zoneId,
-  }) {
+  Future<bool> removeGeofenceZone({required String zoneId}) {
     if (zoneId.trim().isEmpty) {
       log('zoneId must not be blank', name: 'removeGeofenceZone_invalid');
       return Future<bool>.value(false);

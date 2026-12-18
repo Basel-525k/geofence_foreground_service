@@ -112,74 +112,76 @@ class Zone {
     GeofenceEventType initialTrigger = GeofenceEventType.enter,
     List<GeofenceEventType>? initialTriggers,
   }) : initialTriggers = List.unmodifiable(
-          initialTriggers == null || initialTriggers.isEmpty
-              ? [initialTrigger]
-              : initialTriggers,
-        );
+         initialTriggers == null || initialTriggers.isEmpty
+             ? [initialTrigger]
+             : initialTriggers,
+       );
 
   factory Zone.fromJson(Map<String, dynamic> json) => Zone(
-        id: json[JsonKeys.id] as String,
-        radius: (json[JsonKeys.radius] as num).toDouble(),
-        coordinates: _coordinatesFromJson(json[JsonKeys.coordinates]),
-        notificationResponsivenessMs:
-            (json[JsonKeys.notificationResponsivenessMs] as num?)?.toInt(),
-        triggers: _triggersFromJson(json[JsonKeys.fenceTriggers]),
-        expirationDuration: json[JsonKeys.fenceExpirationDuration] != null
-            ? Duration(
-                milliseconds:
-                    (json[JsonKeys.fenceExpirationDuration] as num).toInt())
-            : null,
-        dwellLoiteringDelay: json[JsonKeys.dwellLoiteringDelay] != null
-            ? Duration(
-                milliseconds:
-                    (json[JsonKeys.dwellLoiteringDelay] as num).toInt())
-            : null,
-        polygonMarginMeters:
-            (json[JsonKeys.polygonMarginMeters] as num?)?.toDouble() ?? 0,
-        initialTriggers: _initialTriggersFromBitmask(
-            (json[JsonKeys.initialTrigger] as num?)?.toInt()),
-      );
+    id: json[JsonKeys.id] as String,
+    radius: (json[JsonKeys.radius] as num).toDouble(),
+    coordinates: _coordinatesFromJson(json[JsonKeys.coordinates]),
+    notificationResponsivenessMs:
+        (json[JsonKeys.notificationResponsivenessMs] as num?)?.toInt(),
+    triggers: _triggersFromJson(json[JsonKeys.fenceTriggers]),
+    expirationDuration: json[JsonKeys.fenceExpirationDuration] != null
+        ? Duration(
+            milliseconds: (json[JsonKeys.fenceExpirationDuration] as num)
+                .toInt(),
+          )
+        : null,
+    dwellLoiteringDelay: json[JsonKeys.dwellLoiteringDelay] != null
+        ? Duration(
+            milliseconds: (json[JsonKeys.dwellLoiteringDelay] as num).toInt(),
+          )
+        : null,
+    polygonMarginMeters:
+        (json[JsonKeys.polygonMarginMeters] as num?)?.toDouble() ?? 0,
+    initialTriggers: _initialTriggersFromBitmask(
+      (json[JsonKeys.initialTrigger] as num?)?.toInt(),
+    ),
+  );
 
   Map<String, dynamic> toJson() => {
-        JsonKeys.id: id,
-        JsonKeys.radius: radius,
-        JsonKeys.coordinates: coordinates
-            .map((e) => {
-                  JsonKeys.latitude: e.latitude.degrees,
-                  JsonKeys.longitude: e.longitude.degrees,
-                })
-            .toList(),
-        JsonKeys.notificationResponsivenessMs: notificationResponsivenessMs,
-        JsonKeys.fenceTriggers: triggers.map((e) => e.value).toList(),
-        JsonKeys.fenceExpirationDuration: expirationDuration?.inMilliseconds,
-        JsonKeys.dwellLoiteringDelay: dwellLoiteringDelay?.inMilliseconds,
-        JsonKeys.polygonMarginMeters: polygonMarginMeters,
-        // A bitmask in the same key the single value used, so a native side
-        // that only understands one trigger keeps working.
-        JsonKeys.initialTrigger: _initialTriggerMask(initialTriggers),
-      };
+    JsonKeys.id: id,
+    JsonKeys.radius: radius,
+    JsonKeys.coordinates: coordinates
+        .map(
+          (e) => {
+            JsonKeys.latitude: e.latitude.degrees,
+            JsonKeys.longitude: e.longitude.degrees,
+          },
+        )
+        .toList(),
+    JsonKeys.notificationResponsivenessMs: notificationResponsivenessMs,
+    JsonKeys.fenceTriggers: triggers.map((e) => e.value).toList(),
+    JsonKeys.fenceExpirationDuration: expirationDuration?.inMilliseconds,
+    JsonKeys.dwellLoiteringDelay: dwellLoiteringDelay?.inMilliseconds,
+    JsonKeys.polygonMarginMeters: polygonMarginMeters,
+    // A bitmask in the same key the single value used, so a native side
+    // that only understands one trigger keeps working.
+    JsonKeys.initialTrigger: _initialTriggerMask(initialTriggers),
+  };
 }
 
 List<LatLng> _coordinatesFromJson(List<dynamic>? coordinatesJsonList) =>
-    List.generate(
-      coordinatesJsonList?.length ?? 0,
-      (index) {
-        // Platform channels and JSON decoding yield `Map<dynamic, dynamic>` (or
-        // `Map<String, dynamic>`), never `Map<String, double>`, and may carry
-        // ints for whole-number coordinates.
-        final coordinates = coordinatesJsonList![index] as Map;
-        return LatLng.degree(
-          (coordinates[JsonKeys.latitude] as num).toDouble(),
-          (coordinates[JsonKeys.longitude] as num).toDouble(),
-        );
-      },
-    );
+    List.generate(coordinatesJsonList?.length ?? 0, (index) {
+      // Platform channels and JSON decoding yield `Map<dynamic, dynamic>` (or
+      // `Map<String, dynamic>`), never `Map<String, double>`, and may carry
+      // ints for whole-number coordinates.
+      final coordinates = coordinatesJsonList![index] as Map;
+      return LatLng.degree(
+        (coordinates[JsonKeys.latitude] as num).toDouble(),
+        (coordinates[JsonKeys.longitude] as num).toDouble(),
+      );
+    });
 
 List<GeofenceEventType> _triggersFromJson(List<dynamic>? triggersJsonList) =>
     List.generate(
       triggersJsonList?.length ?? 0,
       (index) => GeofenceEventType.findById(
-          (triggersJsonList![index] as num?)?.toInt()),
+        (triggersJsonList![index] as num?)?.toInt(),
+      ),
     );
 
 /// Decodes the `fence_initial_trigger` bitmask (1 = enter, 2 = exit, 4 = dwell).

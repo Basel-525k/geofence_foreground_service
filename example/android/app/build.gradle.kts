@@ -48,7 +48,6 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
-    implementation("androidx.multidex:multidex:2.0.1")
 
     androidTestImplementation("androidx.test:runner:1.3.0")
     androidTestImplementation("androidx.work:work-testing:2.9.1")

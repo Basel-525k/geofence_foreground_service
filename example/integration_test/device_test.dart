@@ -79,8 +79,10 @@ Future<void> _expectEvent(
   int times = 1,
   Duration timeout = _eventTimeout,
 }) async {
-  status.setStep('waiting for $event${times > 1 ? ' x$times' : ''}',
-      waitUpTo: timeout);
+  status.setStep(
+    'waiting for $event${times > 1 ? ' x$times' : ''}',
+    waitUpTo: timeout,
+  );
   final deadline = DateTime.now().add(timeout);
   while (_count(event) < times) {
     if (DateTime.now().isAfter(deadline)) {
@@ -91,7 +93,10 @@ Future<void> _expectEvent(
 }
 
 Future<void> _expectNoEventFor(String zoneId, [Duration? wait]) async {
-  status.setStep('checking $zoneId stays silent', waitUpTo: wait ?? _quietPeriod);
+  status.setStep(
+    'checking $zoneId stays silent',
+    waitUpTo: wait ?? _quietPeriod,
+  );
   await Future<void>.delayed(wait ?? _quietPeriod);
   final unexpected = _received.where((e) => e.startsWith('$zoneId:'));
   expect(unexpected, isEmpty, reason: 'Received: $_received');
@@ -121,7 +126,8 @@ Future<void> _moveTo(LatLng point) async {
 }
 
 String _placeName(LatLng point) {
-  final at = '${point.latitude.degrees.toStringAsFixed(5)}, '
+  final at =
+      '${point.latitude.degrees.toStringAsFixed(5)}, '
       '${point.longitude.degrees.toStringAsFixed(5)}';
   if (point == _inside) return 'inside the test zones ($at)';
   if (point == _outside) return 'outside, 2 km north ($at)';
@@ -133,17 +139,16 @@ Future<bool> _start({
   String title = 'Geofence device tests',
   LocationUpdateMode mode = LocationUpdateMode.highAccuracy,
   NotificationIconData? icon,
-}) =>
-    _service.startGeofencingService(
-      notificationChannelId: 'geofence_device_tests',
-      contentTitle: title,
-      contentText: 'Running the device tests',
-      serviceId: 4242,
-      callbackDispatcher: callbackDispatcher,
-      isInDebugMode: true,
-      notificationIconData: icon,
-      locationUpdateMode: mode,
-    );
+}) => _service.startGeofencingService(
+  notificationChannelId: 'geofence_device_tests',
+  contentTitle: title,
+  contentText: 'Running the device tests',
+  serviceId: 4242,
+  callbackDispatcher: callbackDispatcher,
+  isInDebugMode: true,
+  notificationIconData: icon,
+  locationUpdateMode: mode,
+);
 
 Zone _zone(
   String id, {
@@ -157,17 +162,16 @@ Zone _zone(
   Duration? expirationDuration,
   Duration? dwellLoiteringDelay,
   int? notificationResponsivenessMs,
-}) =>
-    Zone(
-      id: id,
-      radius: radius,
-      coordinates: [at ?? _inside],
-      triggers: triggers,
-      initialTriggers: initialTriggers,
-      expirationDuration: expirationDuration,
-      dwellLoiteringDelay: dwellLoiteringDelay,
-      notificationResponsivenessMs: notificationResponsivenessMs,
-    );
+}) => Zone(
+  id: id,
+  radius: radius,
+  coordinates: [at ?? _inside],
+  triggers: triggers,
+  initialTriggers: initialTriggers,
+  expirationDuration: expirationDuration,
+  dwellLoiteringDelay: dwellLoiteringDelay,
+  notificationResponsivenessMs: notificationResponsivenessMs,
+);
 
 void _deviceTest(
   String description,
@@ -280,17 +284,18 @@ void main() {
     expect(await _start(), isTrue);
   }, onlyOn: Platform.isAndroid);
 
-  _deviceTest('a zone the device is in reports enter, then exit when it leaves',
-      () async {
-    await _moveTo(_inside);
-    expect(await _service.addGeofenceZone(zone: _zone('initial-in')), isTrue);
-    await _expectEvent('initial-in:enter');
-    await _moveTo(_outside);
-    await _expectEvent('initial-in:exit');
-  });
-
   _deviceTest(
-      'outside a zone there is no initial event by default, '
+    'a zone the device is in reports enter, then exit when it leaves',
+    () async {
+      await _moveTo(_inside);
+      expect(await _service.addGeofenceZone(zone: _zone('initial-in')), isTrue);
+      await _expectEvent('initial-in:enter');
+      await _moveTo(_outside);
+      await _expectEvent('initial-in:exit');
+    },
+  );
+
+  _deviceTest('outside a zone there is no initial event by default, '
       'and initialTriggers [enter, exit] reports exit', () async {
     expect(await _service.addGeofenceZone(zone: _zone('quiet')), isTrue);
     expect(
@@ -366,22 +371,18 @@ void main() {
     expect(_count('dwell-ignored:dwell'), 0, reason: 'Received: $_received');
   }, onlyOn: Platform.isIOS);
 
-  _deviceTest(
-      'a polygon is its covering circle, radius is ignored '
+  _deviceTest('a polygon is its covering circle, radius is ignored '
       'and polygonMarginMeters widens it', () async {
     // Two points 400 m apart east-west: a 200 m covering circle on _inside.
     final west = LatLng.degree(37.4219983, -122.086262);
     final east = LatLng.degree(37.4219983, -122.081738);
     Zone polygon(String id, double margin) => Zone(
-          id: id,
-          radius: 1,
-          coordinates: [west, east],
-          polygonMarginMeters: margin,
-          initialTriggers: const [
-            GeofenceEventType.enter,
-            GeofenceEventType.exit,
-          ],
-        );
+      id: id,
+      radius: 1,
+      coordinates: [west, east],
+      polygonMarginMeters: margin,
+      initialTriggers: const [GeofenceEventType.enter, GeofenceEventType.exit],
+    );
 
     await _moveTo(_nearEdge);
     expect(
@@ -397,78 +398,94 @@ void main() {
     await _expectEvent('poly-plain:enter');
   });
 
-  _deviceTest('a polygon larger than iOS allows is rejected only on iOS',
-      () async {
-    final huge = Zone(
-      id: 'huge',
-      radius: 1,
-      coordinates: [LatLng.degree(-60, -122), LatLng.degree(60, -122)],
-    );
-    expect(await _service.addGeofenceZone(zone: huge), Platform.isAndroid);
-  });
+  _deviceTest(
+    'a polygon larger than iOS allows is rejected only on iOS',
+    () async {
+      final huge = Zone(
+        id: 'huge',
+        radius: 1,
+        coordinates: [LatLng.degree(-60, -122), LatLng.degree(60, -122)],
+      );
+      expect(await _service.addGeofenceZone(zone: huge), Platform.isAndroid);
+    },
+  );
 
-  _deviceTest('a batch with an invalid zone or a duplicate id adds nothing',
-      () async {
-    await _moveTo(_inside);
-    expect(
-      await _service.addGeofenceZones(
-        zones: [_zone('atomic'), _zone('atomic-bad', radius: 0)],
-      ),
-      isFalse,
-    );
-    expect(
-      await _service.addGeofenceZones(zones: [_zone('atomic'), _zone('atomic')]),
-      isFalse,
-    );
-    await _expectNoEventFor('atomic');
+  _deviceTest(
+    'a batch with an invalid zone or a duplicate id adds nothing',
+    () async {
+      await _moveTo(_inside);
+      expect(
+        await _service.addGeofenceZones(
+          zones: [_zone('atomic'), _zone('atomic-bad', radius: 0)],
+        ),
+        isFalse,
+      );
+      expect(
+        await _service.addGeofenceZones(
+          zones: [_zone('atomic'), _zone('atomic')],
+        ),
+        isFalse,
+      );
+      await _expectNoEventFor('atomic');
 
-    // Control: the same zone on its own does fire.
-    expect(await _service.addGeofenceZone(zone: _zone('atomic')), isTrue);
-    await _expectEvent('atomic:enter');
-  });
+      // Control: the same zone on its own does fire.
+      expect(await _service.addGeofenceZone(zone: _zone('atomic')), isTrue);
+      await _expectEvent('atomic:enter');
+    },
+  );
 
   _deviceTest('the zone limit is 100 on Android and 20 on iOS', () async {
     final limit = Platform.isAndroid ? 100 : 20;
     List<Zone> far(String prefix, int count) => [
-          for (var i = 0; i < count; i++)
-            _zone(
-              '$prefix-$i',
-              at: LatLng.degree(10 + i * 0.01, 10 + i * 0.01),
-            ),
-        ];
+      for (var i = 0; i < count; i++)
+        _zone('$prefix-$i', at: LatLng.degree(10 + i * 0.01, 10 + i * 0.01)),
+    ];
 
-    expect(await _service.addGeofenceZones(zones: far('over', limit + 1)),
-        isFalse);
+    expect(
+      await _service.addGeofenceZones(zones: far('over', limit + 1)),
+      isFalse,
+    );
     if (Platform.isAndroid) {
       // Nothing from the failed batch is left: a full batch still fits.
-      expect(await _service.addGeofenceZones(zones: far('full', limit)), isTrue);
+      expect(
+        await _service.addGeofenceZones(zones: far('full', limit)),
+        isTrue,
+      );
     } else {
       await _service.removeAllGeoFences();
-      expect(await _service.addGeofenceZones(zones: far('full', limit)), isTrue);
+      expect(
+        await _service.addGeofenceZones(zones: far('full', limit)),
+        isTrue,
+      );
     }
     expect(await _service.addGeofenceZone(zone: _zone('one-more')), isFalse);
   });
 
   _deviceTest('adding a zone with an existing id replaces it', () async {
     final far = LatLng.degree(10, 10);
-    expect(await _service.addGeofenceZone(zone: _zone('swap', at: far)), isTrue);
+    expect(
+      await _service.addGeofenceZone(zone: _zone('swap', at: far)),
+      isTrue,
+    );
     await _moveTo(_inside);
     expect(await _service.addGeofenceZone(zone: _zone('swap')), isTrue);
     await _expectEvent('swap:enter');
   });
 
-  _deviceTest('removing a zone stops its events, and an unknown id is fine',
-      () async {
-    expect(
-      await _service.addGeofenceZones(zones: [_zone('keep'), _zone('gone')]),
-      isTrue,
-    );
-    expect(await _service.removeGeofenceZone(zoneId: 'gone'), isTrue);
-    expect(await _service.removeGeofenceZone(zoneId: 'never-added'), isTrue);
-    await _moveTo(_inside);
-    await _expectEvent('keep:enter');
-    await _expectNoEventFor('gone');
-  });
+  _deviceTest(
+    'removing a zone stops its events, and an unknown id is fine',
+    () async {
+      expect(
+        await _service.addGeofenceZones(zones: [_zone('keep'), _zone('gone')]),
+        isTrue,
+      );
+      expect(await _service.removeGeofenceZone(zoneId: 'gone'), isTrue);
+      expect(await _service.removeGeofenceZone(zoneId: 'never-added'), isTrue);
+      await _moveTo(_inside);
+      await _expectEvent('keep:enter');
+      await _expectNoEventFor('gone');
+    },
+  );
 
   _deviceTest('removeAllGeoFences stops every zone', () async {
     expect(
@@ -484,31 +501,34 @@ void main() {
   });
 
   _deviceTest(
-      'expirationDuration ends a zone on Android and is ignored on iOS',
-      () async {
-    expect(
-      await _service.addGeofenceZones(
-        zones: [
-          _zone('expires', expirationDuration: const Duration(seconds: 20)),
-          _zone('lasts'),
-        ],
-      ),
-      isTrue,
-    );
-    status.setStep('waiting for expires to expire',
-        waitUpTo: const Duration(seconds: 40));
-    await Future<void>.delayed(const Duration(seconds: 40));
-    // Events before the expiry are allowed: the location can still be the
-    // previous test's for a moment after the zones are added.
-    _received.clear();
-    await _moveTo(_inside);
-    await _expectEvent('lasts:enter');
-    if (Platform.isAndroid) {
-      await _expectNoEventFor('expires');
-    } else {
-      await _expectEvent('expires:enter');
-    }
-  });
+    'expirationDuration ends a zone on Android and is ignored on iOS',
+    () async {
+      expect(
+        await _service.addGeofenceZones(
+          zones: [
+            _zone('expires', expirationDuration: const Duration(seconds: 20)),
+            _zone('lasts'),
+          ],
+        ),
+        isTrue,
+      );
+      status.setStep(
+        'waiting for expires to expire',
+        waitUpTo: const Duration(seconds: 40),
+      );
+      await Future<void>.delayed(const Duration(seconds: 40));
+      // Events before the expiry are allowed: the location can still be the
+      // previous test's for a moment after the zones are added.
+      _received.clear();
+      await _moveTo(_inside);
+      await _expectEvent('lasts:enter');
+      if (Platform.isAndroid) {
+        await _expectNoEventFor('expires');
+      } else {
+        await _expectEvent('expires:enter');
+      }
+    },
+  );
 
   _deviceTest('notificationResponsivenessMs is accepted', () async {
     await _moveTo(_inside);
@@ -527,36 +547,39 @@ void main() {
     final wait = mode == LocationUpdateMode.highAccuracy
         ? _eventTimeout
         : const Duration(minutes: 15);
-    final checkTransitions = !Platform.isAndroid ||
+    final checkTransitions =
+        !Platform.isAndroid ||
         mode == LocationUpdateMode.highAccuracy ||
         _hasNetworkLocation;
     _deviceTest(
-        checkTransitions
-            ? 'transitions arrive with locationUpdateMode.${mode.name}'
-            : 'locationUpdateMode.${mode.name} makes the right location request '
+      checkTransitions
+          ? 'transitions arrive with locationUpdateMode.${mode.name}'
+          : 'locationUpdateMode.${mode.name} makes the right location request '
                 '(transitions need network location; see GEOFENCE_NETWORK_LOCATION)',
-        () async {
-      // Later tests expect the default mode.
-      addTearDown(() async {
-        await _service.stopGeofencingService();
+      () async {
+        // Later tests expect the default mode.
+        addTearDown(() async {
+          await _service.stopGeofencingService();
+          await Future<void>.delayed(const Duration(seconds: 2));
+          await _start();
+        });
+        expect(await _service.stopGeofencingService(), isTrue);
         await Future<void>.delayed(const Duration(seconds: 2));
-        await _start();
-      });
-      expect(await _service.stopGeofencingService(), isTrue);
-      await Future<void>.delayed(const Duration(seconds: 2));
-      if (Platform.isAndroid) await _host('mark');
-      expect(await _start(mode: mode), isTrue);
-      if (Platform.isAndroid) await _host('location_request', [mode.name]);
-      if (!checkTransitions) return;
-      expect(
-        await _service.addGeofenceZone(zone: _zone('mode-${mode.name}')),
-        isTrue,
-      );
-      await _moveTo(_inside);
-      await _expectEvent('mode-${mode.name}:enter', timeout: wait);
-      await _moveTo(_outside);
-      await _expectEvent('mode-${mode.name}:exit', timeout: wait);
-    }, minutes: 35);
+        if (Platform.isAndroid) await _host('mark');
+        expect(await _start(mode: mode), isTrue);
+        if (Platform.isAndroid) await _host('location_request', [mode.name]);
+        if (!checkTransitions) return;
+        expect(
+          await _service.addGeofenceZone(zone: _zone('mode-${mode.name}')),
+          isTrue,
+        );
+        await _moveTo(_inside);
+        await _expectEvent('mode-${mode.name}:enter', timeout: wait);
+        await _moveTo(_outside);
+        await _expectEvent('mode-${mode.name}:exit', timeout: wait);
+      },
+      minutes: 35,
+    );
   }
 
   _deviceTest('invalid input resolves to false instead of throwing', () async {
@@ -574,8 +597,11 @@ void main() {
       ),
     ];
     for (final zone in bad) {
-      expect(await _service.addGeofenceZone(zone: zone), isFalse,
-          reason: zone.id);
+      expect(
+        await _service.addGeofenceZone(zone: zone),
+        isFalse,
+        reason: zone.id,
+      );
     }
     expect(await _service.removeGeofenceZone(zoneId: ' '), isFalse);
     expect(
@@ -613,24 +639,27 @@ void main() {
     await _host('foreground');
   });
 
-  _deviceTest('iOS retries the initial state until there is a location fix',
-      () async {
-    await _host('clear_location');
-    expect(
-      await _service.addGeofenceZone(
-        zone: _zone(
-          'no-fix',
-          initialTriggers: const [
-            GeofenceEventType.enter,
-            GeofenceEventType.exit,
-          ],
+  _deviceTest(
+    'iOS retries the initial state until there is a location fix',
+    () async {
+      await _host('clear_location');
+      expect(
+        await _service.addGeofenceZone(
+          zone: _zone(
+            'no-fix',
+            initialTriggers: const [
+              GeofenceEventType.enter,
+              GeofenceEventType.exit,
+            ],
+          ),
         ),
-      ),
-      isTrue,
-    );
-    await Future<void>.delayed(const Duration(seconds: 4));
-    // Outside is not a crossing, so only the retry can report it.
-    await _moveTo(_outside);
-    await _expectEvent('no-fix:exit');
-  }, onlyOn: Platform.isIOS);
+        isTrue,
+      );
+      await Future<void>.delayed(const Duration(seconds: 4));
+      // Outside is not a crossing, so only the retry can report it.
+      await _moveTo(_outside);
+      await _expectEvent('no-fix:exit');
+    },
+    onlyOn: Platform.isIOS,
+  );
 }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_DETACH
+import android.app.Service.STOP_FOREGROUND_REMOVE
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -224,7 +225,7 @@ class GeofenceForegroundService : Service() {
                 // Stop the foreground service and clean up resources
                 Log.d("GeofenceService", "STOP action received")
                 SharedPreferenceHelper.setServiceActive(applicationContext, false)
-                stopForeground(true)
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -324,7 +325,7 @@ class GeofenceForegroundService : Service() {
     override fun onDestroy() {
         Log.d("GeofenceService", "Cleaning up Geofence service...")
         unsubscribeToLocationUpdates()
-        stopForeground(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
 
         if (permissionReceiverRegistered) {
             try {

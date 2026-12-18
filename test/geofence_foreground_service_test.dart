@@ -24,8 +24,9 @@ class InvalidGeofenceForegroundServicePlatform extends PlatformInterface
   }
 
   @override
-  void handleTrigger(
-      {required BackgroundTriggerHandler backgroundTriggerHandler}) {
+  void handleTrigger({
+    required BackgroundTriggerHandler backgroundTriggerHandler,
+  }) {
     throw UnimplementedError();
   }
 
@@ -45,15 +46,16 @@ class InvalidGeofenceForegroundServicePlatform extends PlatformInterface
   }
 
   @override
-  Future<bool> startGeofencingService(
-      {required String notificationChannelId,
-      required String contentTitle,
-      required String contentText,
-      int? serviceId,
-      required void Function() callbackDispatcher,
-      bool isInDebugMode = false,
-      NotificationIconData? notificationIconData,
-      LocationUpdateMode locationUpdateMode = LocationUpdateMode.highAccuracy}) {
+  Future<bool> startGeofencingService({
+    required String notificationChannelId,
+    required String contentTitle,
+    required String contentText,
+    int? serviceId,
+    required void Function() callbackDispatcher,
+    bool isInDebugMode = false,
+    NotificationIconData? notificationIconData,
+    LocationUpdateMode locationUpdateMode = LocationUpdateMode.highAccuracy,
+  }) {
     throw UnimplementedError();
   }
 
@@ -67,9 +69,7 @@ class MockGeofenceForegroundServicePlatform
     with MockPlatformInterfaceMixin
     implements GeofenceForegroundServicePlatform {
   @override
-  Future<bool> addGeofence({
-    required Zone zone,
-  }) async {
+  Future<bool> addGeofence({required Zone zone}) async {
     return true;
   }
 
@@ -113,8 +113,9 @@ class MockGeofenceForegroundServicePlatform
   }
 
   @override
-  void handleTrigger(
-      {required BackgroundTriggerHandler backgroundTriggerHandler}) {
+  void handleTrigger({
+    required BackgroundTriggerHandler backgroundTriggerHandler,
+  }) {
     // No-op in mock
   }
 }
@@ -128,18 +129,17 @@ void main() {
   });
 
   test('$MethodChannelGeofenceForegroundService is the default instance', () {
-    expect(initialPlatform,
-        isInstanceOf<MethodChannelGeofenceForegroundService>());
+    expect(
+      initialPlatform,
+      isInstanceOf<MethodChannelGeofenceForegroundService>(),
+    );
   });
 
   test('Cannot set instance to invalid type', () {
-    expect(
-      () {
-        GeofenceForegroundServicePlatform.instance =
-            InvalidGeofenceForegroundServicePlatform();
-      },
-      throwsA(isA<AssertionError>()),
-    );
+    expect(() {
+      GeofenceForegroundServicePlatform.instance =
+          InvalidGeofenceForegroundServicePlatform();
+    }, throwsA(isA<AssertionError>()));
   });
 
   test('Platform interface methods', () async {
