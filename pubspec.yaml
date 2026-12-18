@@ -14,6 +14,8 @@ dependencies:
 
   plugin_platform_interface: ^2.1.8
   latlng: ^2.0.7
+  # Imported by the generated pigeon code (lib/src/messages.g.dart).
+  meta: ^1.11.0
 
 dev_dependencies:
   flutter_test:
