@@ -1,13 +1,13 @@
 package com.f2fk.geofence_foreground_service_example
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.f2fk.geofence_foreground_service.CoordinateMessage
 import com.f2fk.geofence_foreground_service.GeofenceForegroundServicePlugin
 import com.f2fk.geofence_foreground_service.GeofenceRegistrar
+import com.f2fk.geofence_foreground_service.ZoneMessage
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.ZoneCodec
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodCall
-import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -25,6 +25,7 @@ class GeofenceBatchRollbackTest {
     private val context = instrumentation.targetContext
     private lateinit var engine: FlutterEngine
     private lateinit var plugin: GeofenceForegroundServicePlugin
+    private lateinit var client: HostApiClient
 
     private val prefs
         get() = context.getSharedPreferences("geofence_foreground_service_plugin", 0)
@@ -38,6 +39,7 @@ class GeofenceBatchRollbackTest {
             engine = FlutterEngine(context)
             plugin = engine.plugins.get(GeofenceForegroundServicePlugin::class.java)
                 as GeofenceForegroundServicePlugin
+            client = HostApiClient(plugin)
         }
         prefs.edit().clear().commit()
         SharedPreferenceHelper.saveCallbackDispatcherHandleKey(context, 1L)
@@ -51,26 +53,14 @@ class GeofenceBatchRollbackTest {
         instrumentation.runOnMainSync { engine.destroy() }
     }
 
-    private fun call(method: String, args: Any?): String {
+    private fun call(method: String, args: List<Any?>?): String {
         val latch = CountDownLatch(1)
         var answer = "no answer"
         instrumentation.runOnMainSync {
-            plugin.onMethodCall(MethodCall(method, args), object : MethodChannel.Result {
-                override fun success(result: Any?) {
-                    answer = "ok:$result"
-                    latch.countDown()
-                }
-
-                override fun error(code: String, message: String?, details: Any?) {
-                    answer = "error:$code"
-                    latch.countDown()
-                }
-
-                override fun notImplemented() {
-                    answer = "notImplemented"
-                    latch.countDown()
-                }
-            })
+            client.send(method, args) {
+                answer = it
+                latch.countDown()
+            }
         }
         assertTrue("$method did not answer", latch.await(30, TimeUnit.SECONDS))
         return answer
@@ -79,15 +69,16 @@ class GeofenceBatchRollbackTest {
     private fun zone(
         id: String,
         radius: Double,
-        triggers: List<Int> = listOf(1, 2),
+        triggers: List<Long> = listOf(1, 2),
         expiresInMs: Long? = null,
-    ) = mapOf(
-        "id" to id,
-        "radius" to radius,
-        "coordinates" to listOf(mapOf("latitude" to 10.0, "longitude" to 10.0)),
-        "fence_triggers" to triggers,
-        "fence_initial_trigger" to 1,
-        "fence_expiration_duration" to expiresInMs,
+    ) = ZoneMessage(
+        id = id,
+        radius = radius,
+        coordinates = listOf(CoordinateMessage(10.0, 10.0)),
+        triggers = triggers,
+        expirationDurationMs = expiresInMs,
+        polygonMarginMeters = 0.0,
+        initialTrigger = 1,
     )
 
     // No triggers: passes argument parsing and is rejected when the geofence is built.
@@ -100,10 +91,10 @@ class GeofenceBatchRollbackTest {
         GeofenceRegistrar.failRegistrationForTesting = { it == "rejected" }
     }
 
-    private fun add(zone: Map<String, Any?>) = assertEquals("ok:true", call("addGeofence", zone))
+    private fun add(zone: ZoneMessage) = assertEquals("ok:true", call("addGeofence", listOf(zone)))
 
-    private fun batch(vararg zones: Map<String, Any?>) =
-        call("addGeoFences", mapOf("zones" to zones.toList()))
+    private fun batch(vararg zones: ZoneMessage) =
+        call("addGeoFences", listOf(zones.toList()))
 
     private fun storedRadii() = SharedPreferenceHelper.getStoredZones(context)
         .mapValues { ZoneCodec.decode(it.value).radius }
@@ -174,27 +165,15 @@ class GeofenceBatchRollbackTest {
     }
 
     /** Issues every call in one main thread pass, like an app that does not await them. */
-    private fun callTogether(vararg calls: Pair<String, Any?>): List<String> {
+    private fun callTogether(vararg calls: Pair<String, List<Any?>?>): List<String> {
         val latch = CountDownLatch(calls.size)
         val answers = MutableList(calls.size) { "no answer" }
         instrumentation.runOnMainSync {
             calls.forEachIndexed { index, (method, args) ->
-                plugin.onMethodCall(MethodCall(method, args), object : MethodChannel.Result {
-                    override fun success(result: Any?) {
-                        answers[index] = "ok:$result"
-                        latch.countDown()
-                    }
-
-                    override fun error(code: String, message: String?, details: Any?) {
-                        answers[index] = "error:$code"
-                        latch.countDown()
-                    }
-
-                    override fun notImplemented() {
-                        answers[index] = "notImplemented"
-                        latch.countDown()
-                    }
-                })
+                client.send(method, args) {
+                    answers[index] = it
+                    latch.countDown()
+                }
             }
         }
         assertTrue("not every call answered: $answers", latch.await(30, TimeUnit.SECONDS))
@@ -204,7 +183,7 @@ class GeofenceBatchRollbackTest {
     }
 
     private fun failingBatchReplacingA() =
-        "addGeoFences" to mapOf("zones" to listOf(zone("A", 999.0), rejected))
+        "addGeoFences" to listOf(listOf(zone("A", 999.0), rejected))
 
     @Test
     fun aZoneAddedWhileABatchIsFailingIsNotOverwrittenByTheRollback() {
@@ -213,7 +192,7 @@ class GeofenceBatchRollbackTest {
         rejectFromNowOn()
         assertEquals(
             listOf("error:525601", "ok:true"),
-            callTogether(failingBatchReplacingA(), "addGeofence" to zone("A", 555.0)),
+            callTogether(failingBatchReplacingA(), "addGeofence" to listOf(zone("A", 555.0))),
         )
         assertEquals(mapOf("A" to 555f, "rejected" to 300f), storedRadii())
     }
@@ -225,7 +204,7 @@ class GeofenceBatchRollbackTest {
         rejectFromNowOn()
         assertEquals(
             listOf("error:525601", "ok:true"),
-            callTogether(failingBatchReplacingA(), "removeGeofence" to mapOf("zone_id" to "A")),
+            callTogether(failingBatchReplacingA(), "removeGeofence" to listOf("A")),
         )
         assertEquals(mapOf("rejected" to 300f), storedRadii())
         assertEquals(setOf("rejected"), registeredIds())
@@ -246,13 +225,13 @@ class GeofenceBatchRollbackTest {
 
     @Test
     fun removingAnUnknownZoneSucceeds() {
-        assertEquals("ok:true", call("removeGeofence", mapOf("zone_id" to "never_added")))
+        assertEquals("ok:true", call("removeGeofence", listOf("never_added")))
     }
 
     @Test
     fun removingARegisteredZoneForgetsIt() {
         add(zone("A", 100.0))
-        assertEquals("ok:true", call("removeGeofence", mapOf("zone_id" to "A")))
+        assertEquals("ok:true", call("removeGeofence", listOf("A")))
         assertEquals(emptyMap<String, Float>(), storedRadii())
         assertEquals(emptySet<String>(), registeredIds())
     }

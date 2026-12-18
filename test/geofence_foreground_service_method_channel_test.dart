@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +9,7 @@ import 'package:geofence_foreground_service/geofence_foreground_service_method_c
 import 'package:geofence_foreground_service/models/notification_icon_data.dart';
 import 'package:geofence_foreground_service/models/zone.dart';
 import 'package:geofence_foreground_service/exports.dart' show LatLng;
+import 'package:geofence_foreground_service/src/messages.g.dart';
 
 // Top-level function for callback dispatcher
 @pragma('vm:entry-point')
@@ -16,64 +17,110 @@ void callbackDispatcher() {
   // This is just a test callback
 }
 
+const _hostApiChannelPrefix =
+    'dev.flutter.pigeon.geofence_foreground_service.GeofenceHostApi.';
+
+const _hostApiMethods = [
+  'startGeofencingService',
+  'stopGeofencingService',
+  'isForegroundServiceRunning',
+  'addGeofence',
+  'addGeoFences',
+  'removeGeofence',
+  'removeAllGeoFences',
+];
+
+class _HostCall {
+  _HostCall(this.method, this.arguments);
+
+  final String method;
+  final List<Object?> arguments;
+}
+
+/// Answers every [GeofenceHostApi] channel with [answer], the way the native
+/// side does: a one element list for a result, three elements for an error.
+void _mockHostApi(
+  List<_HostCall> calls,
+  Object? Function(String method) answer,
+) {
+  const codec = GeofenceHostApi.pigeonChannelCodec;
+  for (final method in _hostApiMethods) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler('$_hostApiChannelPrefix$method', (
+          ByteData? message,
+        ) async {
+          final arguments =
+              codec.decodeMessage(message) as List<Object?>? ?? [];
+          calls.add(_HostCall(method, arguments));
+          try {
+            return codec.encodeMessage(<Object?>[answer(method)]);
+          } on PlatformException catch (e) {
+            return codec.encodeMessage(<Object?>[e.code, e.message, e.details]);
+          }
+        });
+  }
+}
+
+void _clearHostApi() {
+  for (final method in _hostApiMethods) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler('$_hostApiChannelPrefix$method', null);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   MethodChannelGeofenceForegroundService platform =
       MethodChannelGeofenceForegroundService();
-  const MethodChannel foregroundChannel =
-      MethodChannel('ps.byshy.geofence/foreground_geofence_foreground_service');
-  const MethodChannel backgroundChannel =
-      MethodChannel('ps.byshy.geofence/background_geofence_foreground_service');
+  const readyChannel =
+      'dev.flutter.pigeon.geofence_foreground_service.GeofenceBackgroundHostApi.backgroundChannelInitialized';
+  const triggerChannel =
+      'dev.flutter.pigeon.geofence_foreground_service.GeofenceBackgroundFlutterApi.onTrigger';
+  const backgroundCodec = GeofenceBackgroundFlutterApi.pigeonChannelCodec;
 
-  final foregroundCalls = <MethodCall>[];
-  String? lastBackgroundMethodCall;
+  final hostCalls = <_HostCall>[];
+  var readyCalls = 0;
+
+  /// Sends a trigger the way a native `BackgroundWorker` does and returns the
+  /// decoded reply: `[result]`, or `[code, message, details]` for an error.
+  Future<List<Object?>?> sendTrigger(String zoneId, String? eventType) {
+    final reply = Completer<List<Object?>?>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          triggerChannel,
+          backgroundCodec.encodeMessage(<Object?>[zoneId, eventType]),
+          (data) => reply.complete(
+            backgroundCodec.decodeMessage(data) as List<Object?>?,
+          ),
+        );
+    return reply.future;
+  }
+
+  _HostCall lastCall(String method) =>
+      hostCalls.lastWhere((c) => c.method == method);
 
   setUp(() {
-    foregroundCalls.clear();
-    lastBackgroundMethodCall = null;
+    hostCalls.clear();
+    readyCalls = 0;
 
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      foregroundChannel,
-      (MethodCall methodCall) async {
-        foregroundCalls.add(methodCall);
-        switch (methodCall.method) {
-          case 'startGeofencingService':
-            return true;
-          case 'stopGeofencingService':
-            return true;
-          case 'addGeofence':
-            return true;
-          case 'addGeoFences':
-            return true;
-          case 'removeGeofence':
-            return true;
-          case 'removeAllGeoFences':
-            return true;
-          case 'isForegroundServiceRunning':
-            return false;
-          default:
-            return null;
-        }
-      },
+    _mockHostApi(
+      hostCalls,
+      (method) => method == 'isForegroundServiceRunning' ? false : true,
     );
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      backgroundChannel,
-      (MethodCall methodCall) async {
-        lastBackgroundMethodCall = methodCall.method;
-        return true;
-      },
-    );
+        .setMockMessageHandler(readyChannel, (ByteData? message) async {
+          readyCalls++;
+          return backgroundCodec.encodeMessage(<Object?>[null]);
+        });
   });
 
   tearDown(() {
+    _clearHostApi();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(foregroundChannel, null);
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(backgroundChannel, null);
+      ..setMockMessageHandler(readyChannel, null)
+      ..setMockMessageHandler(triggerChannel, null);
   });
 
   test('startGeofencingService', () async {
@@ -94,9 +141,10 @@ void main() {
       callbackDispatcher: callbackDispatcher,
       locationUpdateMode: LocationUpdateMode.off,
     );
-    final call = foregroundCalls
-        .lastWhere((c) => c.method == 'startGeofencingService');
-    expect((call.arguments as Map)['location_update_mode'], 'off');
+    final request =
+        lastCall('startGeofencingService').arguments.single
+            as StartServiceMessage;
+    expect(request.locationUpdateMode, LocationUpdateModeMessage.off);
   });
 
   test('startGeofencingService defaults to high accuracy', () async {
@@ -106,9 +154,22 @@ void main() {
       contentText: 'Running in background',
       callbackDispatcher: callbackDispatcher,
     );
-    final call = foregroundCalls
-        .lastWhere((c) => c.method == 'startGeofencingService');
-    expect((call.arguments as Map)['location_update_mode'], 'highAccuracy');
+    final request =
+        lastCall('startGeofencingService').arguments.single
+            as StartServiceMessage;
+    expect(request.locationUpdateMode, LocationUpdateModeMessage.highAccuracy);
+    expect(request.isInDebugMode, isFalse);
+    expect(request.iconData, isNull);
+    expect(request.serviceId, isNull);
+  });
+
+  test('every location update mode has a message with the same name', () {
+    for (final mode in LocationUpdateMode.values) {
+      expect(
+        LocationUpdateModeMessage.values.byName(mode.wireName).name,
+        mode.name,
+      );
+    }
   });
 
   test('stopGeofencingService', () async {
@@ -132,6 +193,7 @@ void main() {
   test('removeGeofence', () async {
     final result = await platform.removeGeofence(zoneId: 'test_zone');
     expect(result, true);
+    expect(lastCall('removeGeofence').arguments, ['test_zone']);
   });
 
   test('removeAllGeoFences', () async {
@@ -145,18 +207,28 @@ void main() {
   });
 
   test('startGeofencingService with custom icon', () async {
+    const icon = NotificationIconData(
+      resType: ResourceType.mipmap,
+      resPrefix: ResourcePrefix.ic,
+      name: 'launcher',
+    );
     final result = await platform.startGeofencingService(
       notificationChannelId: 'test_channel',
       contentTitle: 'Test Service',
       contentText: 'Running in background',
       callbackDispatcher: callbackDispatcher,
-      notificationIconData: const NotificationIconData(
-        resType: ResourceType.mipmap,
-        resPrefix: ResourcePrefix.ic,
-        name: 'launcher',
-      ),
+      notificationIconData: icon,
     );
     expect(result, true);
+    final iconData =
+        (lastCall('startGeofencingService').arguments.single
+                as StartServiceMessage)
+            .iconData!;
+    final json = icon.toJson();
+    expect(iconData.resType, json[JsonKeys.resType]);
+    expect(iconData.resPrefix, json[JsonKeys.resPrefix]);
+    expect(iconData.name, json[JsonKeys.name]);
+    expect(iconData.backgroundColorRgb, json[JsonKeys.backgroundColorRgb]);
   });
 
   test('startGeofencingService with service ID', () async {
@@ -166,70 +238,112 @@ void main() {
       contentText: 'Running in background',
       callbackDispatcher: callbackDispatcher,
       serviceId: 525600,
+      isInDebugMode: true,
     );
     expect(result, true);
-    final startCall =
-        foregroundCalls.lastWhere((c) => c.method == 'startGeofencingService');
-    final args = startCall.arguments as Map<dynamic, dynamic>;
-    expect(args[JsonKeys.channelId], 'test_channel');
-    expect(args[JsonKeys.serviceId], 525600);
+    final request =
+        lastCall('startGeofencingService').arguments.single
+            as StartServiceMessage;
+    expect(request.notificationChannelId, 'test_channel');
+    expect(request.contentTitle, 'Test Service');
+    expect(request.contentText, 'Running in background');
+    expect(request.serviceId, 525600);
+    expect(request.isInDebugMode, isTrue);
   });
 
-  test('addGeofence forwards zone JSON shape', () async {
+  void expectMatchesJson(ZoneMessage message, Zone zone) {
+    final json = zone.toJson();
+    expect(message.id, json[JsonKeys.id]);
+    expect(message.radius, json[JsonKeys.radius]);
+    expect(
+      message.coordinates
+          .map(
+            (c) => {
+              JsonKeys.latitude: c.latitude,
+              JsonKeys.longitude: c.longitude,
+            },
+          )
+          .toList(),
+      json[JsonKeys.coordinates],
+    );
+    expect(
+      message.notificationResponsivenessMs,
+      json[JsonKeys.notificationResponsivenessMs],
+    );
+    expect(message.triggers, json[JsonKeys.fenceTriggers]);
+    expect(
+      message.expirationDurationMs,
+      json[JsonKeys.fenceExpirationDuration],
+    );
+    expect(message.dwellLoiteringDelayMs, json[JsonKeys.dwellLoiteringDelay]);
+    expect(message.polygonMarginMeters, json[JsonKeys.polygonMarginMeters]);
+    expect(message.initialTrigger, json[JsonKeys.initialTrigger]);
+  }
+
+  test('addGeofence sends the values of the zone JSON', () async {
     final zone = Zone(
       id: 'z1',
       radius: 42,
       coordinates: [LatLng.degree(3.0, 4.0)],
     );
     await platform.addGeofence(zone: zone);
-    final addCall = foregroundCalls.lastWhere((c) => c.method == 'addGeofence');
-    expect(addCall.arguments, zone.toJson());
-  });
-
-  test('handleTrigger invokes backgroundChannelInitialized', () async {
-    platform.handleTrigger(
-      backgroundTriggerHandler: (zoneId, triggerType) async {
-        expect(zoneId, 'zone-a');
-        expect(triggerType, GeofenceEventType.enter);
-        return true;
-      },
-    );
-    expect(lastBackgroundMethodCall, 'backgroundChannelInitialized');
-
-    final codec = const StandardMethodCodec();
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-      backgroundChannel.name,
-      codec.encodeMethodCall(
-        MethodCall(
-          'ignored',
-          <String, dynamic>{
-            'ps.byshy.geofence.ZONE_ID': 'zone-a',
-            'ps.byshy.geofence.INPUT_DATA':
-                jsonEncode(GeofenceEventType.enter.value),
-          },
-        ),
-      ),
-      (data) {},
+    expectMatchesJson(
+      lastCall('addGeofence').arguments.single as ZoneMessage,
+      zone,
     );
   });
 
-  test('addGeoFences sends every zone under the zones key', () async {
-    final ok = await platform.addGeoFences(zones: [
+  test('addGeofence sends every optional field', () async {
+    final zone = Zone(
+      id: 'full',
+      radius: 75.5,
+      coordinates: [LatLng.degree(1.5, 2.5), LatLng.degree(-3.25, 4)],
+      notificationResponsivenessMs: 3000,
+      triggers: const [GeofenceEventType.exit, GeofenceEventType.dwell],
+      expirationDuration: const Duration(minutes: 1),
+      dwellLoiteringDelay: const Duration(seconds: 30),
+      polygonMarginMeters: 12.5,
+      initialTriggers: const [GeofenceEventType.enter, GeofenceEventType.exit],
+    );
+    await platform.addGeofence(zone: zone);
+    final message = lastCall('addGeofence').arguments.single as ZoneMessage;
+    expectMatchesJson(message, zone);
+    expect(message.initialTrigger, 3);
+    expect(message.triggers, [2, 4]);
+  });
+
+  test('addGeofence sends an unknown initial trigger unchanged', () async {
+    final zone = Zone(
+      id: 'u',
+      radius: 10,
+      coordinates: [LatLng.degree(1, 2)],
+      triggers: const [GeofenceEventType.unKnown],
+      initialTrigger: GeofenceEventType.unKnown,
+    );
+    await platform.addGeofence(zone: zone);
+    final message = lastCall('addGeofence').arguments.single as ZoneMessage;
+    expectMatchesJson(message, zone);
+    expect(message.initialTrigger, -1);
+    expect(message.triggers, [-1]);
+  });
+
+  test('addGeoFences sends every zone in order', () async {
+    final zones = [
       Zone(id: 'a', radius: 10, coordinates: [LatLng.degree(1, 2)]),
       Zone(id: 'b', radius: 20, coordinates: [LatLng.degree(3, 4)]),
-    ]);
+    ];
+    final ok = await platform.addGeoFences(zones: zones);
 
     expect(ok, isTrue);
-    final call = foregroundCalls.single;
+    final call = hostCalls.single;
     expect(call.method, 'addGeoFences');
-    final zones = (call.arguments as Map)[JsonKeys.zones] as List;
-    expect(zones.map((z) => (z as Map)[JsonKeys.id]), ['a', 'b']);
+    final messages = (call.arguments.single as List).cast<ZoneMessage>();
+    expect(messages.map((z) => z.id), ['a', 'b']);
+    expectMatchesJson(messages[1], zones[1]);
   });
 
   test('a platform error resolves to false instead of throwing', () async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(foregroundChannel, (call) async {
+    _mockHostApi(hostCalls, (method) {
       throw PlatformException(code: 'permission_denied');
     });
 
@@ -243,21 +357,92 @@ void main() {
     expect(await platform.stopGeofencingService(), isFalse);
   });
 
-  test('startGeofencingService returns false for a non top-level callback',
-      () async {
-    final ok = await platform.startGeofencingService(
-      notificationChannelId: 'c',
-      contentTitle: 't',
-      contentText: 'x',
-      // A closure cannot be turned into a Flutter entry point handle.
-      callbackDispatcher: () {},
-    );
+  test('a null answer resolves to false', () async {
+    _mockHostApi(hostCalls, (method) => null);
 
-    expect(ok, isFalse);
-    expect(foregroundCalls, isEmpty);
+    expect(await platform.removeGeofence(zoneId: 'a'), isFalse);
+    expect(await platform.isForegroundServiceRunning(), isFalse);
   });
 
-  test('handleTrigger ignores malformed background calls', () async {
+  test('a missing native side resolves to false', () async {
+    _clearHostApi();
+
+    expect(await platform.stopGeofencingService(), isFalse);
+    expect(
+      await platform.addGeoFences(
+        zones: [
+          Zone(id: 'a', radius: 10, coordinates: [LatLng.degree(1, 2)]),
+        ],
+      ),
+      isFalse,
+    );
+  });
+
+  test(
+    'startGeofencingService returns false for a non top-level callback',
+    () async {
+      final ok = await platform.startGeofencingService(
+        notificationChannelId: 'c',
+        contentTitle: 't',
+        contentText: 'x',
+        // A closure cannot be turned into a Flutter entry point handle.
+        callbackDispatcher: () {},
+      );
+
+      expect(ok, isFalse);
+      expect(hostCalls, isEmpty);
+    },
+  );
+
+  test('handleTrigger reports that Dart is ready', () async {
+    platform.handleTrigger(
+      backgroundTriggerHandler: (zoneId, triggerType) async => true,
+    );
+    await pumpEventQueue();
+
+    expect(readyCalls, 1);
+  });
+
+  test('handleTrigger passes the zone and event and answers with the result',
+      () async {
+    final received = <String>[];
+    var answer = true;
+    platform.handleTrigger(
+      backgroundTriggerHandler: (zoneId, triggerType) async {
+        received.add('$zoneId:${triggerType.name}');
+        return answer;
+      },
+    );
+
+    expect(await sendTrigger('zone-a', '1'), [true]);
+    answer = false;
+    expect(await sendTrigger('zone-b', '2'), [false]);
+    expect(received, ['zone-a:enter', 'zone-b:exit']);
+  });
+
+  test('handleTrigger maps the event type as before', () async {
+    final received = <GeofenceEventType>[];
+    platform.handleTrigger(
+      backgroundTriggerHandler: (zoneId, triggerType) async {
+        received.add(triggerType);
+        return true;
+      },
+    );
+
+    for (final eventType in ['1', '2', '4', '99', 'x']) {
+      await sendTrigger('z', eventType);
+    }
+    expect(received, [
+      GeofenceEventType.enter,
+      GeofenceEventType.exit,
+      GeofenceEventType.dwell,
+      GeofenceEventType.unKnown,
+      GeofenceEventType.unKnown,
+    ]);
+  });
+
+  test('handleTrigger answers false to a trigger without an event type',
+      () async {
     var handlerCalls = 0;
     platform.handleTrigger(
       backgroundTriggerHandler: (zoneId, triggerType) async {
@@ -266,21 +451,18 @@ void main() {
       },
     );
 
-    const codec = StandardMethodCodec();
-    for (final arguments in <Object?>[
-      null,
-      'not a map',
-      <String, dynamic>{'ps.byshy.geofence.ZONE_ID': 1},
-      <String, dynamic>{'ps.byshy.geofence.ZONE_ID': 'z'},
-    ]) {
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-        backgroundChannel.name,
-        codec.encodeMethodCall(MethodCall('onResultSend', arguments)),
-        (data) {},
-      );
-    }
-
+    expect(await sendTrigger('z', null), [false]);
     expect(handlerCalls, 0);
+  });
+
+  test('a handler that throws is reported to the native side as an error',
+      () async {
+    platform.handleTrigger(
+      backgroundTriggerHandler: (zoneId, triggerType) async =>
+          throw StateError('boom'),
+    );
+
+    final reply = await sendTrigger('z', '1');
+    expect(reply, hasLength(3));
   });
 }

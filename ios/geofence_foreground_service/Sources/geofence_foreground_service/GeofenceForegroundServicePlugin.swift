@@ -38,13 +38,29 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     private static let initialStateRetryInterval: TimeInterval = 2
     private static let initialStateMaxAttempts = 10
 
+    /// Right after a zone is added, Core Location can first answer from a stale location and
+    /// correct itself moments later (outside, then inside). The initial state is the last answer
+    /// given within this time.
+    static var initialStateSettleTime: TimeInterval = 1
+    private var settlingStates: [String: CLRegionState] = [:]
+    private var settleTimers: [String: Timer] = [:]
+
     /// Zones this instance started monitoring. `monitoredRegions` is updated asynchronously by the
     /// OS, so right after an add it can still miss the new region; the union of both is the truth.
     var startedZoneIds: Set<String> = []
 
     private var monitoredZoneIds: Set<String> {
-        startedZoneIds.union(locationManager.monitoredRegions.map { $0.identifier })
+        startedZoneIds.union(regionMonitor.monitoredRegions.map { $0.identifier })
     }
+
+    /// Zones this instance removed and has not added again. Core Location can still deliver an
+    /// event for a region shortly after `stopMonitoring`, and such an event is dropped.
+    var removedZoneIds: Set<String> = []
+
+    /// The region last registered for each zone id. Adding a zone with an id that is already
+    /// monitored replaces its region, and until Core Location has caught up `didDetermineState`
+    /// can still answer for the old one; such an answer is not the new zone's initial state.
+    private var registeredRegions: [String: CLCircularRegion] = [:]
 
     /// iOS allows at most 20 monitored regions per app.
     private static let maxMonitoredRegions = 20
@@ -57,162 +73,57 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
         instance.locationManager.desiredAccuracy = kCLLocationAccuracyBest
         instance.locationManager.distanceFilter = 1.0
 
-        let channel = FlutterMethodChannel(
-            name: "\(GeofenceForegroundServicePlugin.identifier)/foreground_geofence_foreground_service",
-            binaryMessenger: registrar.messenger()
-        )
-
-        registrar.addMethodCallDelegate(instance, channel: channel)
+        GeofenceHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
         registrar.addApplicationDelegate(instance)
     }
 
-    public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        switch call.method {
-        case "startGeofencingService":
-            guard
-                let arguments = call.arguments as? [AnyHashable: Any],
-                let isInDebug = arguments[Constants.isInDebugMode] as? Bool,
-                let handle = arguments[Constants.callbackHandle] as? Int64
-            else {
-                result(GFSError.invalidParameters.asFlutterError)
-                return
-            }
+    /// Removes the zone from Core Location. Zone ids that are not monitored are a success, as on
+    /// Android.
+    private func removeZone(_ zoneId: String) {
+        clearPendingInitialState(for: zoneId)
+        let wasJustStarted = startedZoneIds.remove(zoneId) != nil
+        registeredRegions.removeValue(forKey: zoneId)
+        removedZoneIds.insert(zoneId)
+        stopRegion(zoneId, evenIfNotListed: wasJustStarted)
+    }
 
-            UserDefaultsHelper.storeCallbackHandle(handle)
-            UserDefaultsHelper.storeIsDebug(isInDebug)
+    /// Removes every zone, including ones added so recently that `monitoredRegions` does not list
+    /// them yet.
+    private func removeAllZones() {
+        clearPendingInitialStates()
+        let listed = Set(regionMonitor.monitoredRegions.map { $0.identifier })
+        let ids = listed.union(startedZoneIds)
+        for zoneId in ids {
+            stopRegion(zoneId, evenIfNotListed: true)
+        }
+        startedZoneIds.removeAll()
+        registeredRegions.removeAll()
+        removedZoneIds.formUnion(ids)
+    }
 
-            // Asked here, not at plugin registration, so the prompt appears in the context of the
-            // app starting the service rather than at launch.
-            switch currentAuthorizationStatus {
-            case .notDetermined, .authorizedWhenInUse:
-                locationManager.requestAlwaysAuthorization()
-            default:
-                break
-            }
-
-            // Region monitoring wakes the app on its own; continuous updates are optional.
-            let mode = arguments[Constants.locationUpdateMode] as? String ?? "highAccuracy"
-            locationManager.allowsBackgroundLocationUpdates = true
-            locationManager.pausesLocationUpdatesAutomatically = false
-            switch mode {
-            case "off":
-                locationManager.stopUpdatingLocation()
-            case "balanced":
-                locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-                locationManager.distanceFilter = 100
-                locationManager.startUpdatingLocation()
-            default:
-                locationManager.desiredAccuracy = kCLLocationAccuracyBest
-                locationManager.distanceFilter = kCLDistanceFilterNone
-                locationManager.startUpdatingLocation()
-            }
-
-            result(true)
-        case "stopGeofencingService":
-            locationManager.allowsBackgroundLocationUpdates = false
-            locationManager.pausesLocationUpdatesAutomatically = true
-            locationManager.stopUpdatingLocation()
-            clearPendingInitialStates()
-
-            result(true)
-        case "isForegroundServiceRunning":
-            result(locationManager.allowsBackgroundLocationUpdates)
-        case "addGeofence":
-            guard
-                let arguments = call.arguments as? [String: Any],
-                JSONSerialization.isValidJSONObject(arguments),
-                let jsonData = try? JSONSerialization.data(withJSONObject: arguments, options: [])
-            else {
-                result(GFSError.invalidParameters.asFlutterError)
-                return
-            }
-
-            do {
-                let zone = try JSONDecoder().decode(Zone.self, from: jsonData)
-
-                addGeoFence(zone: zone, result: result)
-            } catch {
-                result(
-                    FlutterError(
-                        code: "INVALID_ZONE",
-                        message: "Unable to decode zone: \(error)",
-                        details: nil
-                    )
+    private func stopRegion(_ zoneId: String, evenIfNotListed: Bool) {
+        if let region = regionMonitor.monitoredRegions.first(where: { $0.identifier == zoneId }) {
+            regionMonitor.stopMonitoring(for: region)
+        } else if evenIfNotListed {
+            // Not in `monitoredRegions` yet. Core Location matches regions by identifier.
+            regionMonitor.stopMonitoring(
+                for: CLCircularRegion(
+                    center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                    radius: 1,
+                    identifier: zoneId
                 )
-            }
-        case "addGeoFences":
-            guard
-                let arguments = call.arguments as? [String: Any],
-                JSONSerialization.isValidJSONObject(arguments),
-                let jsonData = try? JSONSerialization.data(withJSONObject: arguments, options: [])
-            else {
-                result(GFSError.invalidParameters.asFlutterError)
-                return
-            }
-
-            do {
-                let zonesList = try JSONDecoder().decode(ZonesList.self, from: jsonData)
-
-                addGeoFences(zones: zonesList, result: result)
-            } catch {
-                result(
-                    FlutterError(
-                        code: "INVALID_ZONE",
-                        message: "Unable to decode zones: \(error)",
-                        details: nil
-                    )
-                )
-            }
-        case "removeGeofence":
-            guard
-                let arguments = call.arguments as? [String: Any],
-                let zoneId = arguments[Constants.zoneId] as? String
-            else {
-                result(GFSError.invalidParameters.asFlutterError)
-                return
-            }
-
-            clearPendingInitialState(for: zoneId)
-            let wasJustStarted = startedZoneIds.remove(zoneId) != nil
-
-            if let region = regionMonitor.monitoredRegions.first(where: { $0.identifier == zoneId }) {
-                regionMonitor.stopMonitoring(for: region)
-            } else if wasJustStarted {
-                // Not in `monitoredRegions` yet. Core Location matches regions by identifier.
-                regionMonitor.stopMonitoring(
-                    for: CLCircularRegion(
-                        center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
-                        radius: 1,
-                        identifier: zoneId
-                    )
-                )
-            }
-
-            // Removing an id that is not monitored is a success, as on Android.
-            result(true)
-        case "removeAllGeoFences":
-            clearPendingInitialStates()
-            startedZoneIds.removeAll()
-
-            for region in locationManager.monitoredRegions {
-                locationManager.stopMonitoring(for: region)
-            }
-            result(true)
-        default:
-            result(FlutterMethodNotImplemented)
+            )
         }
     }
 
     /// Validates every zone before registering any, so a bad zone does not leave the batch
     /// half-applied.
-    private func addGeoFences(zones: ZonesList, result: @escaping FlutterResult) {
-        let list = zones.zones ?? []
-
+    private func startMonitoring(zones list: [Zone], completion: (Result<Bool, Error>) -> Void) {
         // Zones that replace an already monitored id do not take a new region slot.
         let monitoredIds = monitoredZoneIds
         let newIds = Set(list.map { $0.id }).subtracting(monitoredIds)
         if monitoredIds.count + newIds.count > GeofenceForegroundServicePlugin.maxMonitoredRegions {
-            result(regionLimitError)
+            completion(.failure(regionLimitError))
             return
         }
 
@@ -222,7 +133,7 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
             case .success(let region):
                 regions.append((zone, region))
             case .failure(let error):
-                result(error)
+                completion(.failure(error))
                 return
             }
         }
@@ -230,23 +141,23 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
         for (zone, region) in regions {
             startMonitoring(zone: zone, region: region)
         }
-        result(true)
+        completion(.success(true))
     }
 
-    private func addGeoFence(zone: Zone, result: @escaping FlutterResult) {
+    private func startMonitoring(zone: Zone, completion: (Result<Bool, Error>) -> Void) {
         let monitoredIds = monitoredZoneIds
         if !monitoredIds.contains(zone.id),
            monitoredIds.count >= GeofenceForegroundServicePlugin.maxMonitoredRegions {
-            result(regionLimitError)
+            completion(.failure(regionLimitError))
             return
         }
 
         switch makeRegion(for: zone) {
         case .success(let region):
             startMonitoring(zone: zone, region: region)
-            result(true)
+            completion(.success(true))
         case .failure(let error):
-            result(error)
+            completion(.failure(error))
         }
     }
 
@@ -351,6 +262,10 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     }
 
     private func startMonitoring(zone: Zone, region: CLCircularRegion) {
+        // A pending initial state belongs to the region this replaces, not to this one.
+        clearPendingInitialState(for: zone.id)
+        removedZoneIds.remove(zone.id)
+        registeredRegions[zone.id] = region
         locationManager.startMonitoring(for: region)
         startedZoneIds.insert(zone.id)
 
@@ -370,6 +285,8 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     private func clearPendingInitialState(for zoneId: String) {
         pendingInitialTriggers.removeValue(forKey: zoneId)
         initialStateAttemptsLeft.removeValue(forKey: zoneId)
+        settlingStates.removeValue(forKey: zoneId)
+        settleTimers.removeValue(forKey: zoneId)?.invalidate()
         if pendingInitialTriggers.isEmpty {
             initialStateTimer?.invalidate()
             initialStateTimer = nil
@@ -379,6 +296,9 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     private func clearPendingInitialStates() {
         pendingInitialTriggers.removeAll()
         initialStateAttemptsLeft.removeAll()
+        settlingStates.removeAll()
+        settleTimers.values.forEach { $0.invalidate() }
+        settleTimers.removeAll()
         initialStateTimer?.invalidate()
         initialStateTimer = nil
     }
@@ -386,7 +306,7 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     /// Asks Core Location again for every zone still waiting for its initial state.
     private func retryPendingInitialStates() {
         guard !pendingInitialTriggers.isEmpty else { return }
-        for region in locationManager.monitoredRegions where pendingInitialTriggers[region.identifier] != nil {
+        for (zoneId, region) in registeredRegions where pendingInitialTriggers[zoneId] != nil {
             locationManager.requestState(for: region)
         }
     }
@@ -412,6 +332,79 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
             }
         }
         retryPendingInitialStates()
+    }
+}
+
+extension GeofenceForegroundServicePlugin: GeofenceHostApi {
+    func startGeofencingService(request: StartServiceMessage) throws -> Bool {
+        UserDefaultsHelper.storeCallbackHandle(request.callbackHandle)
+        UserDefaultsHelper.storeIsDebug(request.isInDebugMode)
+
+        // Asked here, not at plugin registration, so the prompt appears in the context of the
+        // app starting the service rather than at launch.
+        switch currentAuthorizationStatus {
+        case .notDetermined, .authorizedWhenInUse:
+            locationManager.requestAlwaysAuthorization()
+        default:
+            break
+        }
+
+        // Region monitoring wakes the app on its own; continuous updates are optional.
+        locationManager.allowsBackgroundLocationUpdates = true
+        locationManager.pausesLocationUpdatesAutomatically = false
+        switch request.locationUpdateMode {
+        case .off:
+            locationManager.stopUpdatingLocation()
+        case .balanced:
+            locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            locationManager.distanceFilter = 100
+            locationManager.startUpdatingLocation()
+        case .highAccuracy:
+            locationManager.desiredAccuracy = kCLLocationAccuracyBest
+            locationManager.distanceFilter = kCLDistanceFilterNone
+            locationManager.startUpdatingLocation()
+        }
+
+        return true
+    }
+
+    func stopGeofencingService() throws -> Bool {
+        locationManager.allowsBackgroundLocationUpdates = false
+        locationManager.pausesLocationUpdatesAutomatically = true
+        locationManager.stopUpdatingLocation()
+        clearPendingInitialStates()
+        return true
+    }
+
+    func isForegroundServiceRunning() throws -> Bool {
+        return locationManager.allowsBackgroundLocationUpdates
+    }
+
+    func addGeofence(zone: ZoneMessage, completion: @escaping (Result<Bool, Error>) -> Void) {
+        guard let zone = Zone(message: zone) else {
+            completion(.failure(GFSError.invalidParameters.asFlutterError))
+            return
+        }
+        startMonitoring(zone: zone, completion: completion)
+    }
+
+    func addGeoFences(zones: [ZoneMessage], completion: @escaping (Result<Bool, Error>) -> Void) {
+        let list = zones.compactMap { Zone(message: $0) }
+        guard list.count == zones.count else {
+            completion(.failure(GFSError.invalidParameters.asFlutterError))
+            return
+        }
+        startMonitoring(zones: list, completion: completion)
+    }
+
+    func removeGeofence(zoneId: String, completion: @escaping (Result<Bool, Error>) -> Void) {
+        removeZone(zoneId)
+        completion(.success(true))
+    }
+
+    func removeAllGeoFences(completion: @escaping (Result<Bool, Error>) -> Void) {
+        removeAllZones()
+        completion(.success(true))
     }
 }
 
@@ -444,8 +437,13 @@ extension GeofenceForegroundServicePlugin: CLLocationManagerDelegate {
     }
 
     public func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
-        guard let initialTrigger = pendingInitialTriggers[region.identifier],
+        guard pendingInitialTriggers[region.identifier] != nil,
               let circular = region as? CLCircularRegion else {
+            return
+        }
+        if let registered = registeredRegions[region.identifier], !circular.isSameArea(as: registered) {
+            // An answer for the region this zone replaced. Ask again for the new one.
+            manager.requestState(for: registered)
             return
         }
 
@@ -453,22 +451,57 @@ extension GeofenceForegroundServicePlugin: CLLocationManagerDelegate {
         if state == .unknown {
             return
         }
-        clearPendingInitialState(for: region.identifier)
+        initialStateAnswered(state, zoneId: region.identifier)
+    }
 
-        if state == .inside && initialTrigger & GeofenceTrigger.enter != 0 && circular.notifyOnEntry {
-            eventHandler(zoneID: region.identifier, triggerType: GeofenceTrigger.enter)
-        } else if state == .outside && initialTrigger & GeofenceTrigger.exit != 0 && circular.notifyOnExit {
-            eventHandler(zoneID: region.identifier, triggerType: GeofenceTrigger.exit)
+    /// Records [state] and reports it once no other answer arrived for the settle time.
+    func initialStateAnswered(_ state: CLRegionState, zoneId: String) {
+        guard pendingInitialTriggers[zoneId] != nil else { return }
+        settlingStates[zoneId] = state
+        settleTimers[zoneId]?.invalidate()
+        settleTimers[zoneId] = Timer.scheduledTimer(
+            withTimeInterval: GeofenceForegroundServicePlugin.initialStateSettleTime,
+            repeats: false
+        ) { [weak self] _ in
+            self?.settleInitialState(zoneId: zoneId)
+        }
+    }
+
+    private func settleInitialState(zoneId: String) {
+        guard let initialTrigger = pendingInitialTriggers[zoneId],
+              let state = settlingStates[zoneId],
+              let region = registeredRegions[zoneId] else {
+            clearPendingInitialState(for: zoneId)
+            return
+        }
+        clearPendingInitialState(for: zoneId)
+
+        if state == .inside && initialTrigger & GeofenceTrigger.enter != 0 && region.notifyOnEntry {
+            eventHandler(zoneID: zoneId, triggerType: GeofenceTrigger.enter)
+        } else if state == .outside && initialTrigger & GeofenceTrigger.exit != 0 && region.notifyOnExit {
+            eventHandler(zoneID: zoneId, triggerType: GeofenceTrigger.exit)
+        }
+    }
+
+    /// A real crossing reports the zone's state itself, so a pending initial state is dropped
+    /// instead of reported twice.
+    private func crossed(_ zoneId: String) {
+        if pendingInitialTriggers[zoneId] != nil {
+            clearPendingInitialState(for: zoneId)
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        guard !removedZoneIds.contains(region.identifier) else { return }
+        crossed(region.identifier)
         print("Entered geofence: \(region.identifier)")
         // Perform actions when entering the geofence
         eventHandler(zoneID: region.identifier, triggerType: 1)
     }
 
     public func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        guard !removedZoneIds.contains(region.identifier) else { return }
+        crossed(region.identifier)
         print("Exited geofence: \(region.identifier)")
         // Perform actions when exiting the geofence
         eventHandler(zoneID: region.identifier, triggerType: 2)

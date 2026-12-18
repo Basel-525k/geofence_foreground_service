@@ -3,9 +3,6 @@ import Flutter
 
 enum GFSError: Error {
     case invalidParameters
-    case methodChannelNotSet
-    case unhandledMethod(_ methodName: String)
-    case unexpectedMethodArguments(_ argumentsDescription: String)
     case pluginNotInitialized
 
     var code: String {
@@ -16,12 +13,6 @@ enum GFSError: Error {
         switch self {
         case .invalidParameters:
             return "Invalid parameters passed"
-        case .methodChannelNotSet:
-            return "Method channel not set"
-        case .unhandledMethod(let methodName):
-            return "Unhandled method \(methodName)"
-        case .unexpectedMethodArguments(let argumentsDescription):
-            return "Unexpected call arguments \(argumentsDescription)"
         case .pluginNotInitialized:
             return  """
             You should ensure you have called the 'startGeofencingService' function first!

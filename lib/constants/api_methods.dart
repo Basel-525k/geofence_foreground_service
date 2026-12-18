@@ -1,5 +1,8 @@
 import 'dart:core';
 
+@Deprecated(
+  'Unused since 1.6.0, when the plugin moved to typed platform messages. Will be removed in 2.0.0.',
+)
 class ApiMethods {
   static const String startGeofencingService = "startGeofencingService";
   static const String stopGeofencingService = "stopGeofencingService";

@@ -28,6 +28,8 @@ import com.f2fk.geofence_foreground_service.BackgroundWorker.Companion.PAYLOAD_K
 import com.f2fk.geofence_foreground_service.BackgroundWorker.Companion.ZONE_ID
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
+import com.f2fk.geofence_foreground_service.utils.ZoneCodec
+import com.f2fk.geofence_foreground_service.utils.TriggerFilter
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.ServiceConfig
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -232,6 +234,44 @@ class GeofenceForegroundService : Service() {
         return START_STICKY
     }
 
+    /** The zones whose event should reach Dart. Expired zones found here are removed. */
+    private fun deliverableZoneIds(zoneIds: List<String>, transition: Int): List<String> {
+        val stored = SharedPreferenceHelper.getStoredZones(applicationContext)
+        val removed = SharedPreferenceHelper.getRemovedZoneIds(applicationContext)
+        val now = System.currentTimeMillis()
+        val expired = mutableListOf<String>()
+        val deliverable = zoneIds.filter { zoneId ->
+            val zone = stored[zoneId]?.let {
+                try {
+                    ZoneCodec.decode(it)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val decision = TriggerFilter.decide(
+                zone,
+                zoneId in removed,
+                transition,
+                SharedPreferenceHelper.getZoneRegisteredAt(applicationContext, zoneId),
+                now
+            )
+            if (decision != TriggerFilter.Decision.DELIVER) {
+                Log.d("GeofenceService", "Not delivering transition $transition of $zoneId: $decision")
+            }
+            if (decision == TriggerFilter.Decision.EXPIRED) expired.add(zoneId)
+            decision == TriggerFilter.Decision.DELIVER
+        }
+        if (expired.isNotEmpty()) {
+            // Play services kept them past their expiration. Remove them as it should have.
+            LocationServices.getGeofencingClient(applicationContext).removeGeofences(expired)
+            expired.forEach {
+                SharedPreferenceHelper.removeRegisteredGeofenceZoneId(applicationContext, it)
+                SharedPreferenceHelper.removeStoredZone(applicationContext, it)
+            }
+        }
+        return deliverable
+    }
+
     private fun handleGeofenceEvent(intent: Intent) {
         if (!hasBackgroundLocationPermission()) {
             handleBackgroundPermissionLost("handleGeofenceEvent")
@@ -256,7 +296,10 @@ class GeofenceForegroundService : Service() {
                 // of them must reach Dart, not only the first.
                 val triggeringGeoFences = geofencingEvent.triggeringGeofences.orEmpty()
 
-                triggeringGeoFences.map { it.requestId }.distinct().forEach { zoneID ->
+                deliverableZoneIds(
+                    triggeringGeoFences.map { it.requestId }.distinct(),
+                    geofenceTransition
+                ).forEach { zoneID ->
                     val oneOffTaskRequest =
                         OneTimeWorkRequest.Builder(BackgroundWorker::class.java)
                             .setInputData(buildTaskInputData(

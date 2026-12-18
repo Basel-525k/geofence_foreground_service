@@ -39,6 +39,8 @@ podspec_version="$(sed -n "s/^[[:space:]]*s.version[[:space:]]*=[[:space:]]*'\(.
 [ "$podspec_version" = "$version" ] ||
   fail "ios/geofence_foreground_service.podspec says '$podspec_version' but pubspec.yaml says '$version'"
 
+tool/check_pigeon.sh || fail "the generated pigeon code is out of date"
+
 name="$(sed -n 's/^name:[[:space:]]*//p' pubspec.yaml | tr -d '[:space:]')"
 published="$(curl -fsS "https://pub.dev/api/packages/$name" |
   python3 -c 'import json,sys; print("\n".join(v["version"] for v in json.load(sys.stdin)["versions"]))')" ||

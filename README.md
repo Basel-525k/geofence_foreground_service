@@ -193,9 +193,12 @@ await GeofenceForegroundService().startGeofencingService(
 | `balanced` | balanced power, every 60 s | 100 m accuracy and distance filter |
 | `off` | no location request | no continuous updates; region monitoring only |
 
-`balanced` and `off` were exercised on an emulator and still delivered transitions, but
-transition *latency* was not measured, so check it against your own requirements before shipping
-`off`.
+On Android, with `balanced` or `off` Google Play services checks geofences with network location
+(Wi-Fi and cell) about every 5 minutes, so a transition can arrive minutes after the crossing.
+GPS is not used for them unless some app asks for it. An emulator has no network location, so it
+delivers no transitions in these modes; test them on a real phone, and check the delay against
+your own requirements before shipping. On iOS, region monitoring delivers transitions in every
+mode.
 
 ## Adding several zones at once
 

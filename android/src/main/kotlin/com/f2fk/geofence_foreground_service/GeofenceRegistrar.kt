@@ -106,6 +106,7 @@ object GeofenceRegistrar {
             return
         }
 
+        SharedPreferenceHelper.forgetRemovedZoneId(context, zone.zoneId)
         val geofence = GeofenceBuilder(zone, restoring?.expiresInMs ?: zone.expirationDuration).build()
 
         val request = GeofencingRequestBuilder(

@@ -17,22 +17,20 @@ import androidx.core.content.ContextCompat
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.models.NotificationIconData
 import com.f2fk.geofence_foreground_service.models.Zone
-import com.f2fk.geofence_foreground_service.models.ZonesList
 import com.f2fk.geofence_foreground_service.utils.PreviousZone
 import com.f2fk.geofence_foreground_service.utils.SerialQueue
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
-import com.f2fk.geofence_foreground_service.utils.Utils
+import com.f2fk.geofence_foreground_service.utils.RestoreMarker
 import com.f2fk.geofence_foreground_service.utils.ZoneBatch
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
+import com.f2fk.geofence_foreground_service.utils.toNotificationIconData
+import com.f2fk.geofence_foreground_service.utils.toZone
+import com.f2fk.geofence_foreground_service.utils.wireName
 import com.google.android.gms.location.GeofencingClient
 import com.google.android.gms.location.LocationServices
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
-import io.flutter.plugin.common.MethodCall
-import io.flutter.plugin.common.MethodChannel
-import io.flutter.plugin.common.MethodChannel.MethodCallHandler
-import io.flutter.plugin.common.MethodChannel.Result
 
 @Suppress("DEPRECATION") // Deprecated for third party Services.
 fun <T> Context.isServiceRunning(service: Class<T>) =
@@ -41,7 +39,7 @@ fun <T> Context.isServiceRunning(service: Class<T>) =
         .any { it.service.className == service.name }
 
 /** GeofenceForegroundServicePlugin */
-class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
+class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, ActivityAware {
     companion object {
         const val geofenceRegisterFailure: Int = 525601
         const val geofenceRemoveFailure: Int = 525602
@@ -51,34 +49,21 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
         private val zoneChanges = SerialQueue()
     }
 
-    private fun changeZones(result: Result, change: (Result) -> Unit) {
+    private fun changeZones(callback: (Result<Boolean>) -> Unit, change: ((Result<Boolean>) -> Unit) -> Unit) {
         zoneChanges.run { done ->
-            val answer = object : Result {
-                override fun success(value: Any?) {
-                    result.success(value)
-                    done()
-                }
-
-                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                    result.error(errorCode, errorMessage, errorDetails)
-                    done()
-                }
-
-                override fun notImplemented() {
-                    result.notImplemented()
-                    done()
-                }
+            val answer = { result: Result<Boolean> ->
+                callback(result)
+                done()
             }
             try {
                 change(answer)
             } catch (e: Exception) {
                 Log.e("GeofenceService", "Zone change failed", e)
-                answer.error("invalid_arguments", e.message, null)
+                answer(failure("invalid_arguments", e.message))
             }
         }
     }
 
-    private lateinit var channel: MethodChannel
     private lateinit var context: Context
     private lateinit var serviceIntent: Intent
 
@@ -122,70 +107,85 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
     }
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
-        channel = MethodChannel(
-            flutterPluginBinding.binaryMessenger,
-            "ps.byshy.geofence/foreground_geofence_foreground_service"
-        )
-        channel.setMethodCallHandler(this)
+        GeofenceHostApi.setUp(flutterPluginBinding.binaryMessenger, this)
         context = flutterPluginBinding.applicationContext
-    }
-
-    override fun onMethodCall(call: MethodCall, result: Result) {
+        // A reboot or an app update whose broadcast never reached GeofenceBootReceiver.
         try {
-            when (call.method) {
-                ApiMethods.startGeofencingService -> startGeofencingService(call, result)
-                ApiMethods.stopGeofencingService -> stopGeofencingService(result)
-                ApiMethods.isForegroundServiceRunning ->
-                    result.success(context.isServiceRunning(GeofenceForegroundService::class.java))
-                ApiMethods.addGeofence -> {
-                    val zone = Zone.fromJson(argumentsMap(call.arguments))
-                    changeZones(result) { addGeofence(zone, it) }
-                }
-                ApiMethods.addGeoFences -> {
-                    val zones = ZonesList.fromJson(argumentsMap(call.arguments))
-                    changeZones(result) { addGeoFences(zones, it) }
-                }
-                ApiMethods.removeGeofence -> {
-                    val zoneId = call.argument<String>(Constants.zoneId)
-                    if (zoneId.isNullOrBlank()) {
-                        result.error("invalid_arguments", "zone_id is required", null)
-                    } else {
-                        changeZones(result) { removeGeofence(listOf(zoneId), it) }
-                    }
-                }
-                ApiMethods.removeAllGeoFences -> changeZones(result) { removeAllGeoFences(it) }
-                else -> result.notImplemented()
+            if (RestoreMarker.claim(context, restoreIfUnknown = false)) {
+                Log.i("GeofenceService", "Restoring zones missed after a reboot or an update")
+                GeofenceRestorer.restore(context) {}
             }
         } catch (e: Exception) {
-            // A malformed payload must come back as an error, not as an uncaught exception.
-            Log.e("GeofenceService", "Method ${call.method} failed", e)
-            result.error("invalid_arguments", e.message, null)
+            Log.e("GeofenceService", "Could not check for missed restores", e)
         }
     }
 
-    private fun startGeofencingService(call: MethodCall, result: Result) {
+    // Error codes are the ones the method channel used. Anything not wrapped in a FlutterError
+    // would reach Dart with the exception's class name as its code.
+    private fun failure(code: String, message: String?, details: Any? = null) =
+        Result.failure<Boolean>(FlutterError(code, message, details))
+
+    /** A malformed payload must come back as an error, not as an uncaught exception. */
+    private inline fun <T> orInvalidArguments(method: String, block: () -> T): T =
         try {
-            SharedPreferenceHelper.saveCallbackDispatcherHandleKey(
-                context,
-                call.argument<Number>(Constants.callbackHandle)!!.toLong()
-            )
+            block()
+        } catch (e: Exception) {
+            Log.e("GeofenceService", "Method $method failed", e)
+            throw FlutterError("invalid_arguments", e.message, null)
+        }
 
-            channelId = call.argument<String>(Constants.channelId)
-            contentTitle = call.argument<String>(Constants.contentTitle)
-            contentText = call.argument<String>(Constants.contentText)
-            serviceId = call.argument<Int>(Constants.serviceId)
-            isInDebugMode = call.argument<Boolean>(Constants.isInDebugMode) ?: false
+    override fun isForegroundServiceRunning(): Boolean = orInvalidArguments("isForegroundServiceRunning") {
+        context.isServiceRunning(GeofenceForegroundService::class.java)
+    }
+
+    override fun addGeofence(zone: ZoneMessage, callback: (Result<Boolean>) -> Unit) {
+        val mapped = try {
+            orInvalidArguments("addGeofence") { zone.toZone() }
+        } catch (e: FlutterError) {
+            callback(Result.failure(e))
+            return
+        }
+        changeZones(callback) { registerZone(mapped, it) }
+    }
+
+    override fun addGeoFences(zones: List<ZoneMessage>, callback: (Result<Boolean>) -> Unit) {
+        val mapped = try {
+            orInvalidArguments("addGeoFences") { zones.map { it.toZone() } }
+        } catch (e: FlutterError) {
+            callback(Result.failure(e))
+            return
+        }
+        changeZones(callback) { registerZones(mapped, it) }
+    }
+
+    override fun removeGeofence(zoneId: String, callback: (Result<Boolean>) -> Unit) {
+        if (zoneId.isBlank()) {
+            callback(failure("invalid_arguments", "zone_id is required"))
+        } else {
+            changeZones(callback) { removeZones(listOf(zoneId), it) }
+        }
+    }
+
+    override fun removeAllGeoFences(callback: (Result<Boolean>) -> Unit) {
+        changeZones(callback) { removeAllZones(it) }
+    }
+
+    override fun startGeofencingService(request: StartServiceMessage): Boolean {
+        try {
+            SharedPreferenceHelper.saveCallbackDispatcherHandleKey(context, request.callbackHandle)
+
+            channelId = request.notificationChannelId
+            contentTitle = request.contentTitle
+            contentText = request.contentText
+            // An id outside the Int range failed the start before; it still does.
+            serviceId = request.serviceId?.let { Math.toIntExact(it) }
+            isInDebugMode = request.isInDebugMode
             SharedPreferenceHelper.saveIsInDebugMode(context, isInDebugMode)
-            SharedPreferenceHelper.saveLocationUpdateMode(
-                context,
-                call.argument<String>(Constants.locationUpdateMode) ?: "highAccuracy"
-            )
+            SharedPreferenceHelper.saveLocationUpdateMode(context, request.locationUpdateMode.wireName)
 
-            val iconDataJson: Map<String, Any>? = call.argument<Map<String, Any>>(
-                Constants.iconData
-            )
-            if (iconDataJson != null) {
-                iconData = NotificationIconData.fromJson(iconDataJson)
+            val iconMessage = request.iconData
+            if (iconMessage != null) {
+                iconData = iconMessage.toNotificationIconData()
             }
             serviceIntent = serviceIntent(GeofenceServiceAction.SETUP.toString())
             val channel = NotificationChannel(
@@ -203,19 +203,19 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             notificationManager.createNotificationChannel(channel)
 
             ContextCompat.startForegroundService(context, serviceIntent)
-            result.success(true)
+            return true
         } catch (e: Exception) {
             Log.e("GeofenceService", "startGeofencingService failed", e)
-            result.success(false)
+            return false
         }
     }
 
-    private fun stopGeofencingService(result: Result) {
-        try {
+    override fun stopGeofencingService(): Boolean {
+        return try {
             sendStopServiceIntent()
-            result.success(true)
+            true
         } catch (e: Exception) {
-            result.success(false)
+            false
         }
     }
 
@@ -251,26 +251,26 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             .putExtra(context.extraNameGen(Constants.contentText), contentText)
             .putExtra(context.extraNameGen(Constants.serviceId), serviceId)
 
-    private fun addGeofence(zone: Zone, result: Result) {
+    private fun registerZone(zone: Zone, result: (Result<Boolean>) -> Unit) {
         GeofenceRegistrar.register(context, zone) { success, code, message, details ->
             if (success) {
-                result.success(true)
+                result(Result.success(true))
             } else {
-                result.error(code, message, details)
+                result(failure(code, message, details))
             }
         }
     }
 
-    private fun addGeoFences(zones: ZonesList, result: Result) {
+    private fun registerZones(zones: List<Zone>, result: (Result<Boolean>) -> Unit) {
         ZoneBatch.add(
-            zones.zones ?: emptyList(),
+            zones,
             batchBackend,
             now = System::currentTimeMillis
         ) { error ->
             if (error == null) {
-                result.success(true)
+                result(Result.success(true))
             } else {
-                result.error(error.code, error.message, error.details)
+                result(failure(error.code, error.message, error.details))
             }
         }
     }
@@ -333,7 +333,7 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
         }
     }
 
-    private fun removeGeofence(geofenceRequestIds: List<String>, result: Result) {
+    private fun removeZones(geofenceRequestIds: List<String>, result: (Result<Boolean>) -> Unit) {
         GeofenceCalls.run(
             GeofenceCalls.REMOVE,
             geofenceRequestIds,
@@ -341,20 +341,20 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             commit = ::forgetZones
         ) { e ->
             if (e == null) {
-                result.success(true)
+                result(Result.success(true))
             } else {
-                result.error(removeErrorCode(e), e.message, e.stackTraceToString())
+                result(failure(removeErrorCode(e), e.message, e.stackTraceToString()))
             }
         }
     }
 
-    private fun removeAllGeoFences(result: Result) {
+    private fun removeAllZones(result: (Result<Boolean>) -> Unit) {
         val zoneIds = (
             SharedPreferenceHelper.getRegisteredGeofenceZoneIds(context) +
                 SharedPreferenceHelper.getStoredZones(context).keys
             ).toList()
         if (zoneIds.isEmpty()) {
-            result.success(true)
+            result(Result.success(true))
             return
         }
         GeofenceCalls.run(
@@ -365,9 +365,9 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
             commit = ::forgetZones
         ) { e ->
             if (e == null) {
-                result.success(true)
+                result(Result.success(true))
             } else {
-                result.error(removeErrorCode(e), e.message, e.stackTraceToString())
+                result(failure(removeErrorCode(e), e.message, e.stackTraceToString()))
             }
         }
     }
@@ -375,7 +375,7 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
     private fun geofencingClient() : GeofencingClient = LocationServices.getGeofencingClient(context)
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        channel.setMethodCallHandler(null)
+        GeofenceHostApi.setUp(binding.binaryMessenger, null)
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -431,9 +431,5 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, MethodCallHandler, Activi
 
     private fun getIconResIdFromAppInfo(): Int {
         return context.applicationInfo.icon
-    }
-
-    private fun argumentsMap(arguments: Any?): Map<String, Any> {
-        return arguments as? Map<String, Any> ?: emptyMap()
     }
 }

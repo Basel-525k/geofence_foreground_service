@@ -26,14 +26,32 @@ final class TimedCompletion<Value> {
 
 /// The parts of a headless Flutter engine that running a trigger needs.
 protocol BackgroundSession: AnyObject {
-    func start(onCall: @escaping (FlutterMethodCall, @escaping FlutterResult) -> Void)
-    func invoke(_ method: String, arguments: Any?, result: @escaping FlutterResult)
+    /// Starts the Dart callback. `onReady` runs each time Dart reports it can take the trigger.
+    func start(onReady: @escaping () -> Void)
+    func sendTrigger(
+        zoneId: String,
+        eventType: String,
+        completion: @escaping (Result<Bool, PigeonError>) -> Void
+    )
     func shutDown()
+}
+
+/// Receives Dart's "ready" call on the background engine.
+private final class ReadyReceiver: GeofenceBackgroundHostApi {
+    private let onReady: () -> Void
+
+    init(onReady: @escaping () -> Void) {
+        self.onReady = onReady
+    }
+
+    func backgroundChannelInitialized() throws {
+        onReady()
+    }
 }
 
 final class FlutterBackgroundSession: BackgroundSession {
     private var engine: FlutterEngine?
-    private var channel: FlutterMethodChannel?
+    private var dart: GeofenceBackgroundFlutterApi?
     private let callbackInformation: FlutterCallbackInformation
     private let registrantCallback: FlutterPluginRegistrantCallback?
 
@@ -45,7 +63,7 @@ final class FlutterBackgroundSession: BackgroundSession {
         self.registrantCallback = registrantCallback
     }
 
-    func start(onCall: @escaping (FlutterMethodCall, @escaping FlutterResult) -> Void) {
+    func start(onReady: @escaping () -> Void) {
         let engine = FlutterEngine(
             name: "\(GeofenceForegroundServicePlugin.identifier).BackgroundFetch",
             project: nil,
@@ -59,21 +77,26 @@ final class FlutterBackgroundSession: BackgroundSession {
         )
         registrantCallback?(engine)
 
-        let channel = FlutterMethodChannel(
-            name: BackgroundWorker.BackgroundChannel.name,
-            binaryMessenger: engine.binaryMessenger
+        GeofenceBackgroundHostApiSetup.setUp(
+            binaryMessenger: engine.binaryMessenger,
+            api: ReadyReceiver(onReady: onReady)
         )
-        channel.setMethodCallHandler { call, result in onCall(call, result) }
-        self.channel = channel
+        dart = GeofenceBackgroundFlutterApi(binaryMessenger: engine.binaryMessenger)
     }
 
-    func invoke(_ method: String, arguments: Any?, result: @escaping FlutterResult) {
-        channel?.invokeMethod(method, arguments: arguments, result: result)
+    func sendTrigger(
+        zoneId: String,
+        eventType: String,
+        completion: @escaping (Result<Bool, PigeonError>) -> Void
+    ) {
+        dart?.onTrigger(zoneId: zoneId, eventType: eventType, completion: completion)
     }
 
     func shutDown() {
-        channel?.setMethodCallHandler(nil)
-        channel = nil
+        if let engine = engine {
+            GeofenceBackgroundHostApiSetup.setUp(binaryMessenger: engine.binaryMessenger, api: nil)
+        }
+        dart = nil
         engine?.destroyContext()
         engine = nil
     }
@@ -97,12 +120,6 @@ class BackgroundWorker {
         self.zoneID = zoneID
         self.triggerType = triggerType
         self.flutterPluginRegistrantCallback = flutterPluginRegistrantCallback
-    }
-
-    fileprivate struct BackgroundChannel {
-        static let name = "\(GeofenceForegroundServicePlugin.identifier)/background_geofence_foreground_service"
-        static let initialized = "backgroundChannelInitialized"
-        static let onResultSendCommand = "onResultSend"
     }
 
     /// The result is discardable due to how [BackgroundTaskOperation] works.
@@ -160,22 +177,14 @@ class BackgroundWorker {
             completion(result)
         }
 
-        session.start { [weak session] call, result in
-            switch call.method {
-            case BackgroundChannel.initialized:
-                result(true)    // Agree to Flutter's method invocation
-
-                let arguments = [
-                    "ps.byshy.geofence.ZONE_ID": self.zoneID,
-                    "ps.byshy.geofence.INPUT_DATA": "\(self.triggerType)"
-                ]
-
-                session?.invoke(BackgroundChannel.onResultSendCommand, arguments: arguments) { reply in
-                    taskCompletion.finish((reply as? Bool ?? false) ? .newData : .failed)
+        session.start { [weak session] in
+            session?.sendTrigger(zoneId: self.zoneID, eventType: "\(self.triggerType)") { reply in
+                // An error means Dart had no handler, or the handler threw.
+                if case .success(true) = reply {
+                    taskCompletion.finish(.newData)
+                } else {
+                    taskCompletion.finish(.failed)
                 }
-            default:
-                result(GFSError.unhandledMethod(call.method).asFlutterError)
-                taskCompletion.finish(.failed)
             }
         }
     }

@@ -13,8 +13,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.embedding.engine.loader.FlutterLoader
-import io.flutter.plugin.common.MethodCall
-import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.FlutterCallbackInformation
 import java.util.Random
 
@@ -26,9 +24,7 @@ import java.util.Random
 class BackgroundWorker(
     applicationContext: Context,
     private val workerParams: WorkerParameters
-) : ListenableWorker(applicationContext, workerParams), MethodChannel.MethodCallHandler {
-
-    private lateinit var backgroundChannel: MethodChannel
+) : ListenableWorker(applicationContext, workerParams) {
 
     companion object {
         const val TAG = "GeofenceService"
@@ -36,10 +32,6 @@ class BackgroundWorker(
         const val PAYLOAD_KEY = "ps.byshy.geofence.INPUT_DATA"
         const val ZONE_ID = "ps.byshy.geofence.ZONE_ID"
         const val IS_IN_DEBUG_MODE_KEY = "ps.byshy.geofence.IS_IN_DEBUG_MODE_KEY"
-
-        const val BACKGROUND_CHANNEL_NAME =
-            "ps.byshy.geofence/background_geofence_foreground_service"
-        const val BACKGROUND_CHANNEL_INITIALIZED = "backgroundChannelInitialized"
 
         // Upper bound for the Dart handler to answer. Without it a handler that never
         // completes (or a callback that never calls `handleTrigger`) would keep the worker,
@@ -118,8 +110,11 @@ class BackgroundWorker(
             timeoutHandler.postDelayed(timeoutRunnable, DART_RESPONSE_TIMEOUT_MS)
 
             engine?.let { engine ->
-                backgroundChannel = MethodChannel(engine.dartExecutor, BACKGROUND_CHANNEL_NAME)
-                backgroundChannel.setMethodCallHandler(this@BackgroundWorker)
+                val messenger = engine.dartExecutor.binaryMessenger
+                val dart = GeofenceBackgroundFlutterApi(messenger)
+                GeofenceBackgroundHostApi.setUp(messenger, object : GeofenceBackgroundHostApi {
+                    override fun backgroundChannelInitialized() = sendTrigger(dart)
+                })
 
                 engine.dartExecutor.executeDartCallback(
                     DartExecutor.DartCallback(
@@ -170,33 +165,20 @@ class BackgroundWorker(
         }
     }
 
-    override fun onMethodCall(call: MethodCall, r: MethodChannel.Result) {
-        when (call.method) {
-            BACKGROUND_CHANNEL_INITIALIZED -> {
-                backgroundChannel.invokeMethod(
-                    "onResultSend",
-                    mapOf(ZONE_ID to zoneId, PAYLOAD_KEY to payload),
-                    object : MethodChannel.Result {
-                        override fun notImplemented() {
-                            stopEngine(Result.failure())
-                        }
-
-                        override fun error(
-                            errorCode: String,
-                            errorMessage: String?,
-                            errorDetails: Any?
-                        ) {
-                            Log.e(TAG, "errorCode: $errorCode, errorMessage: $errorMessage")
-                            stopEngine(Result.failure())
-                        }
-
-                        override fun success(receivedResult: Any?) {
-                            val wasSuccessFul = receivedResult?.let { it as Boolean? } == true
-                            stopEngine(if (wasSuccessFul) Result.success() else Result.retry())
-                        }
-                    }
-                )
-            }
+    /** Dart is ready: hand it the trigger and finish with its answer. */
+    private fun sendTrigger(dart: GeofenceBackgroundFlutterApi) {
+        dart.onTrigger(zoneId, payload) { reply ->
+            reply.fold(
+                onSuccess = { wasSuccessful ->
+                    stopEngine(if (wasSuccessful) Result.success() else Result.retry())
+                },
+                onFailure = { e ->
+                    // No handler on the Dart side, or the handler threw.
+                    val code = (e as? FlutterError)?.code
+                    Log.e(TAG, "errorCode: $code, errorMessage: ${e.message}")
+                    stopEngine(Result.failure())
+                }
+            )
         }
     }
 }

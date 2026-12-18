@@ -6,34 +6,6 @@ import com.google.android.gms.maps.model.LatLng
 import java.io.Serializable
 import java.util.ArrayList
 
-class ZonesList(
-    val zones: ArrayList<Zone>?
-) : Serializable {
-    fun toJson(): Map<String, *> {
-        val result = mutableMapOf<String, Any>()
-
-        val zones = mutableListOf<Map<String, Any>>()
-
-        (this.zones ?: emptyList()).forEach {
-            zones.add(it.toJson())
-        }
-
-        result[Constants.zones] = zones
-
-        return result
-    }
-
-    companion object {
-        fun fromJson(json: Map<String, Any>): ZonesList {
-            val zones = mutableListOf<Zone>()
-            (Utils.cast<List<Map<String, Any>>>(json[Constants.zones])).forEach {
-                zones.add(Zone.fromJson(it))
-            }
-            return ZonesList(zones.toCollection(ArrayList<Zone>()))
-        }
-    }
-}
-
 class Zone(
     val zoneId: String,
     val radius: Float,

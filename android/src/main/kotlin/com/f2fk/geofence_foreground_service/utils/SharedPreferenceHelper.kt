@@ -23,6 +23,8 @@ object SharedPreferenceHelper {
     private const val REGISTERED_AT_KEY_PREFIX = "registered_at_"
     private const val SERVICE_ACTIVE_KEY = "service_active"
     private const val LOCATION_UPDATE_MODE_KEY = "location_update_mode"
+    private const val REMOVED_ZONE_IDS_KEY = "removed_zone_ids"
+    private const val RESTORE_MARKER_KEY = "restore_marker"
 
     private fun Context.prefs() = getSharedPreferences(SHARED_PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
@@ -97,18 +99,53 @@ object SharedPreferenceHelper {
         zones.remove(zoneId)
         prefs.edit()
             .putString(STORED_ZONES_KEY, zones.toString())
+            .putStringSet(REMOVED_ZONE_IDS_KEY, getRemovedZoneIds(ctx) + zoneId)
             .remove(REQUEST_CODE_KEY_PREFIX + zoneId)
             .remove(REGISTERED_AT_KEY_PREFIX + zoneId)
             .apply()
     }
 
+    @Synchronized
     fun clearStoredZones(ctx: Context) {
         val prefs = ctx.prefs()
-        val editor = prefs.edit().remove(STORED_ZONES_KEY)
+        val editor = prefs.edit()
+            .remove(STORED_ZONES_KEY)
+            .putStringSet(
+                REMOVED_ZONE_IDS_KEY,
+                getRemovedZoneIds(ctx) + getStoredZones(ctx).keys + getRegisteredGeofenceZoneIds(ctx)
+            )
         prefs.all.keys
             .filter { it.startsWith(REQUEST_CODE_KEY_PREFIX) || it.startsWith(REGISTERED_AT_KEY_PREFIX) }
             .forEach { editor.remove(it) }
         editor.apply()
+    }
+
+    /**
+     * Ids removed through the plugin and not added again. Play services can still deliver a
+     * transition for a geofence shortly after removing it; such a transition is dropped.
+     */
+    fun getRemovedZoneIds(ctx: Context): Set<String> =
+        ctx.prefs().getStringSet(REMOVED_ZONE_IDS_KEY, null)?.toSet() ?: emptySet()
+
+    /** Called before a zone is registered, so its events are delivered again. */
+    @Synchronized
+    fun forgetRemovedZoneId(ctx: Context, zoneId: String) {
+        val removed = getRemovedZoneIds(ctx)
+        if (zoneId in removed) {
+            ctx.prefs().edit().putStringSet(REMOVED_ZONE_IDS_KEY, removed - zoneId).apply()
+        }
+    }
+
+    /**
+     * Atomically reads the restore marker and, if [change] returns a new value, stores it.
+     * Returns what [change] returns as its second value.
+     */
+    @Synchronized
+    fun swapRestoreMarker(ctx: Context, change: (String?) -> Pair<String?, Boolean>): Boolean {
+        val prefs = ctx.prefs()
+        val (newValue, result) = change(prefs.getString(RESTORE_MARKER_KEY, null))
+        if (newValue != null) prefs.edit().putString(RESTORE_MARKER_KEY, newValue).commit()
+        return result
     }
 
     /** Zone id -> zone JSON for every zone registered through this plugin. */

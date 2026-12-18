@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import UIKit
 
@@ -30,5 +31,14 @@ internal extension Date {
 internal extension TimeInterval {
     func formatToSeconds() -> String {
         return "\(String(format: "%.2f", self)) seconds"
+    }
+}
+
+extension CLCircularRegion {
+    /// Same center and radius. `CLRegion` equality only compares identifiers.
+    func isSameArea(as other: CLCircularRegion) -> Bool {
+        return abs(center.latitude - other.center.latitude) < 1e-9
+            && abs(center.longitude - other.center.longitude) < 1e-9
+            && abs(radius - other.radius) < 1e-6
     }
 }

@@ -1,36 +1,6 @@
 import Foundation
 import CoreLocation
 
-class ZonesList: Codable {
-    var zones: [Zone]?
-
-    private enum CodingKeys: String, CodingKey {
-        case zones
-    }
-
-    init(zones: [Zone]?) {
-        self.zones = zones
-    }
-
-    // MARK: - Codable methods
-
-    required init(from decoder: Decoder) throws {
-        let container = try decoder.container(
-            keyedBy: CodingKeys.self
-        )
-
-        self.zones = try container.decodeIfPresent([Zone].self, forKey: .zones)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(
-            keyedBy: CodingKeys.self
-        )
-
-        try container.encode(zones, forKey: .zones)
-    }
-}
-
 struct CodableCoordinate: Codable {
     let latitude: CLLocationDegrees
     let longitude: CLLocationDegrees

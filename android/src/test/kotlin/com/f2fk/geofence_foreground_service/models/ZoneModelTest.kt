@@ -35,22 +35,4 @@ class ZoneModelTest {
         assertEquals("zone-1", out[Constants.id])
         assertEquals(5000, (out[Constants.notificationResponsivenessMs] as Int))
     }
-
-    @Test
-    fun zonesListFromJson_readsZonesArray() {
-        val inner = mapOf<String, Any>(
-            Constants.id to "a",
-            Constants.radius to 1.0,
-            Constants.coordinates to listOf(
-                mapOf(Constants.latitude to 0.0, Constants.longitude to 0.0),
-            ),
-            Constants.fenceTriggers to Utils.availableTriggers,
-        )
-        val root = mapOf<String, Any>(
-            Constants.zones to listOf(inner),
-        )
-        val list = ZonesList.fromJson(root)
-        assertEquals(1, list.zones?.size)
-        assertEquals("a", list.zones!![0].zoneId)
-    }
 }
