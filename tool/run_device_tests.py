@@ -8,7 +8,9 @@ Usage:
   python3 -I tool/run_device_tests.py ios <simulator udid>
 
 The emulator or simulator must already be booted. Extra arguments go to
-`flutter test`, for example `--plain-name 'dwell'`.
+`flutter test`, for example `--plain-name 'dwell'`. With
+`--dart-define=GEOFENCE_NETWORK_LOCATION=true` an emulator gets a fake network
+location, so locationUpdateMode balanced and off are tested there too.
 
 `scenarios` instead runs integration_test/restart_scenario.dart, a release
 build on Android, through what ends the app: the process being killed, a
@@ -38,16 +40,17 @@ def run(*args, check=True):
 
 
 class Android:
-    # On a real phone the location comes from test providers that replace GPS and network
-    # location while they exist. They are removed again by restore_location().
+    # On a real phone, and on an emulator that needs network location, the location comes from
+    # test providers that replace GPS and network location while they exist. They are removed again by restore_location().
     TEST_PROVIDERS = ['gps', 'network']
 
-    def __init__(self, serial):
+    def __init__(self, serial, network_location=False):
         self.serial = serial
         self.is_emulator = serial.startswith('emulator-')
+        self.uses_test_providers = network_location or not self.is_emulator
         self.location = None
         self.marked_at = ''
-        if not self.is_emulator:
+        if self.uses_test_providers:
             self._use_test_providers()
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -61,7 +64,7 @@ class Android:
 
     def restore_location(self):
         """Gives the phone its real location back."""
-        if self.is_emulator:
+        if not self.uses_test_providers:
             return
         self.location = None
         for provider in self.TEST_PROVIDERS:
@@ -71,7 +74,7 @@ class Android:
                  'default', check=False)
 
     def _send_location(self, lat, lng):
-        if self.is_emulator:
+        if not self.uses_test_providers:
             self.adb('emu', 'geo', 'fix', lng, lat, check=False)
             return
         for provider in self.TEST_PROVIDERS:
@@ -227,6 +230,9 @@ class IOS:
 
 INSIDE = ('37.4219983', '-122.084')
 OUTSIDE = ('37.4399983', '-122.084')
+# Where restart_scenario.dart's handler adds "next".
+NEXT = ('37.4039983', '-122.084')
+MAPS = 'com.google.android.apps.maps'
 
 
 def build_scenario_app(platform):
@@ -266,6 +272,17 @@ class Scenarios:
             time.sleep(2)
         return False
 
+    def ready(self, seconds):
+        """Waits for the app's setup. False if "keep" fired already: the event that a scenario
+        waits for later would then prove nothing."""
+        if not self.wait_for(self.log, 'SCENARIO_READY started=true added=true', seconds):
+            return False
+        time.sleep(5)
+        if 'SCENARIO_EVENT' in self.log():
+            print('@@SCENARIO NOTE an event arrived during the setup', flush=True)
+            return False
+        return True
+
 
 class AndroidScenarios(Scenarios):
     def __init__(self, serial, apk):
@@ -286,10 +303,13 @@ class AndroidScenarios(Scenarios):
         self.device.adb('install', self.apk)
         self.device.grant()
         self.device.move(*OUTSIDE)
+        if self.device.is_emulator and self.open_maps():
+            # Makes the system drop the location the last run left the device at.
+            time.sleep(15)
         self.device.adb('logcat', '-c', check=False)
         self.mark_log()
         self.device.foreground()
-        return self.wait_for(self.log, 'SCENARIO_READY started=true added=true', 90)
+        return self.ready(90)
 
     def enters(self, zone, seconds=240):
         self.device.move(*INSIDE)
@@ -309,29 +329,87 @@ class AndroidScenarios(Scenarios):
     def after_restart(self, name):
         # With the app's foreground service gone, Play services checks geofences only once the
         # device moves (activity recognition) or another app asks for location. An emulator
-        # never moves, so the event is checked only on a real phone.
+        # never moves, so there Google Maps is opened to ask for it.
         held = self.registered_geofences()
         self.check(f'{name}: zones are still registered with Play services', held >= 1,
                    f'({held} held)')
-        if self.device.is_emulator:
-            print(f'@@SCENARIO SKIP {name}: the event itself (needs a real phone that moves)',
-                  flush=True)
-        else:
-            self.check(f'{name}: zones still trigger the handler', self.enters('keep'))
+        if self.device.is_emulator and not self.open_maps():
+            print(f'@@SCENARIO SKIP {name}: the event itself (needs a real phone that moves, or '
+                  'an emulator with Google Maps)', flush=True)
+            return False
+        entered = self.enters('keep')
+        self.check(f'{name}: zones still trigger the handler', entered)
+        return entered
 
-    def killed(self):
-        if not self.fresh_install():
-            return self.check('process killed: setup', False)
+    def open_maps(self):
+        """Makes another app ask for precise location. False if Maps is not installed."""
+        if MAPS not in self.device.adb('shell', 'pm', 'list', 'packages', MAPS):
+            return False
+        for permission in ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION']:
+            self.device.adb('shell', 'pm', 'grant', MAPS, f'android.permission.{permission}')
+        self.device.adb('shell', 'monkey', '-p', MAPS, '-c', 'android.intent.category.LAUNCHER',
+                        '1')
+        return True
+
+    def pid(self):
+        return self.device.adb('shell', 'pidof', ANDROID_PACKAGE, check=False).strip()
+
+    def kill(self):
+        before = self.pid()
         self.device.adb('shell', 'am', 'crash', ANDROID_PACKAGE)
         time.sleep(5)
-        self.after_restart('process killed')
+        # Android may start a new process for the sticky service, without the app's UI.
+        after = self.pid()
+        self.check('process killed: the process is gone', before != '' and before != after,
+                   f'(pid {before or "none"} -> {after or "none"})')
+
+    def killed(self):
+        # A crash dialog keeps the crashed process around until somebody closes it.
+        old = self.device.adb('shell', 'settings', 'get', 'global', 'hide_error_dialogs').strip()
+        self.device.adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
+        try:
+            self.killed_twice()
+        finally:
+            restore = ['delete', 'global', 'hide_error_dialogs'] if old == 'null' else [
+                'put', 'global', 'hide_error_dialogs', old]
+            self.device.adb('shell', 'settings', *restore)
+
+    def killed_twice(self):
+        if not self.fresh_install():
+            return self.check('process killed: setup', False)
+        self.kill()
+        if not self.after_restart('process killed'):
+            return
+        self.check('process killed: the handler replaces a zone',
+                   self.wait_for(self.log, 'SCENARIO_SLID removed=true added=true', 60))
+        self.check('process killed: the event has a location',
+                   'SCENARIO_EVENT keep:enter located=true' in self.log())
+        # Android stops starting an app that crashes twice within a minute.
+        time.sleep(65)
+        self.kill()
+        self.device.move(*NEXT)
+        self.check('process killed: a zone added while the app was not running triggers',
+                   self.wait_for(self.log, 'SCENARIO_EVENT next:enter', 240))
+
+    def updated_and_opened(self):
+        name = 'app opened right after its update'
+        if not self.fresh_install():
+            return self.check(f'{name}: setup', False)
+        self.device.adb('install', '-r', self.apk)
+        self.device.foreground()
+        time.sleep(15)
+        self.check_both_zones_held(name)
+
+    def check_both_zones_held(self, name):
+        held = self.registered_geofences()
+        self.check(f'{name}: both zones are registered again', held == 2, f'({held} held)')
 
     def updated(self):
         if not self.fresh_install():
             return self.check('app update: setup', False)
         self.device.adb('install', '-r', self.apk)
-        # Play services drops the app's geofences on an update; the plugin's receiver for
-        # MY_PACKAGE_REPLACED registers them again. If the update broadcast is lost (Samsung,
+        # Play services drops the app's geofences on an update, also ones registered before it
+        # got to it; the plugin's receiver for MY_PACKAGE_REPLACED registers them after that. If the update broadcast is lost (Samsung,
         # with the app open during the update), the plugin restores when the app next starts.
         time.sleep(15)
         opened = False
@@ -340,6 +418,7 @@ class AndroidScenarios(Scenarios):
             self.device.foreground()
             time.sleep(10)
         print(f'@@SCENARIO NOTE app update: needed the app to be opened: {opened}', flush=True)
+        self.check_both_zones_held('app update')
         self.after_restart('app update')
 
     def rebooted(self):
@@ -384,7 +463,7 @@ class AndroidScenarios(Scenarios):
                    'GeofenceForegroundService' not in services)
 
     def run(self, only=()):
-        for name in ['killed', 'updated', 'rebooted', 'revoked']:
+        for name in ['killed', 'updated', 'updated_and_opened', 'rebooted', 'revoked']:
             if not only or name in only:
                 getattr(self, name)()
         self.device.adb('uninstall', ANDROID_PACKAGE, check=False)
@@ -414,20 +493,30 @@ class IOSScenarios(Scenarios):
             stdout=open(self.log_path, 'w'), stderr=subprocess.STDOUT)
         try:
             run('xcrun', 'simctl', 'launch', udid, IOS_BUNDLE)
-            if not self.wait_for(self.log, 'SCENARIO_READY started=true added=true', 120):
+            if not self.ready(120):
                 return self.check('app terminated: setup', False)
             run('xcrun', 'simctl', 'terminate', udid, IOS_BUNDLE)
             time.sleep(5)
             self.device.move(*INSIDE)
             self.check('app terminated: a region event relaunches it and runs the handler',
                        self.wait_for(self.log, 'SCENARIO_EVENT keep:enter', 240))
+            self.check('app terminated: the handler replaces a zone',
+                       self.wait_for(self.log, 'SCENARIO_SLID removed=true added=true', 60))
+            self.check('app terminated: the event has a location',
+                       'SCENARIO_EVENT keep:enter located=true' in self.log())
+            run('xcrun', 'simctl', 'terminate', udid, IOS_BUNDLE)
+            time.sleep(5)
+            self.device.move(*NEXT)
+            self.check('app terminated: a zone added while the app was not running triggers',
+                       self.wait_for(self.log, 'SCENARIO_EVENT next:enter', 240))
         finally:
             stream.terminate()
             run('xcrun', 'simctl', 'uninstall', udid, IOS_BUNDLE, check=False)
 
 
 def scenarios(platform, device, only=()):
-    """`only` names Android scenarios to run: killed, updated, rebooted, revoked. Default all."""
+    """`only` names Android scenarios to run: killed, updated, updated_and_opened,
+    rebooted, revoked. Default all."""
     app = build_scenario_app(platform)
     runner = AndroidScenarios(device, app) if platform == 'android' else IOSScenarios(device, app)
     try:
@@ -443,7 +532,8 @@ def main():
     if sys.argv[1] == 'scenarios':
         return scenarios(sys.argv[2], sys.argv[3], sys.argv[4:])
     platform, device, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
-    host = Android(device) if platform == 'android' else IOS(device)
+    network = '--dart-define=GEOFENCE_NETWORK_LOCATION=true' in extra
+    host = Android(device, network) if platform == 'android' else IOS(device)
     command = ['flutter', 'test', 'integration_test/device_test.dart', '-d', device,
                '--dart-define=GEOFENCE_DEVICE_TESTS=true', *extra]
     try:

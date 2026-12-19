@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 extension Zone {
@@ -22,6 +23,21 @@ extension Zone {
             triggers: message.triggers.map { Int($0) },
             initialTrigger: Int(message.initialTrigger),
             polygonMarginMeters: message.polygonMarginMeters
+        )
+    }
+}
+
+extension LocationMessage {
+    /// `nil` when Core Location marks the coordinate as invalid.
+    init?(location: CLLocation) {
+        guard location.horizontalAccuracy >= 0 else {
+            return nil
+        }
+        self.init(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
+            accuracyMeters: location.horizontalAccuracy
         )
     }
 }

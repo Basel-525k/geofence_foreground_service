@@ -49,6 +49,10 @@ abstract class GeofenceForegroundServicePlatform extends PlatformInterface {
     throw UnimplementedError('handleTrigger() has not been implemented.');
   }
 
+  void handleEvents({required GeofenceEventHandler onEvent}) {
+    throw UnimplementedError('handleEvents() has not been implemented.');
+  }
+
   Future<bool> stopGeofencingService() {
     throw UnimplementedError(
       'stopGeofencingService() has not been implemented.',

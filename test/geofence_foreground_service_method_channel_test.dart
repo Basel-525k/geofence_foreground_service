@@ -6,6 +6,7 @@ import 'package:geofence_foreground_service/constants/geofence_event_type.dart';
 import 'package:geofence_foreground_service/constants/json_keys.dart';
 import 'package:geofence_foreground_service/constants/location_update_mode.dart';
 import 'package:geofence_foreground_service/geofence_foreground_service_method_channel.dart';
+import 'package:geofence_foreground_service/models/geofence_event.dart';
 import 'package:geofence_foreground_service/models/notification_icon_data.dart';
 import 'package:geofence_foreground_service/models/zone.dart';
 import 'package:geofence_foreground_service/exports.dart' show LatLng;
@@ -84,12 +85,16 @@ void main() {
 
   /// Sends a trigger the way a native `BackgroundWorker` does and returns the
   /// decoded reply: `[result]`, or `[code, message, details]` for an error.
-  Future<List<Object?>?> sendTrigger(String zoneId, String? eventType) {
+  Future<List<Object?>?> sendTrigger(
+    String zoneId,
+    String? eventType, [
+    LocationMessage? location,
+  ]) {
     final reply = Completer<List<Object?>?>();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(
           triggerChannel,
-          backgroundCodec.encodeMessage(<Object?>[zoneId, eventType]),
+          backgroundCodec.encodeMessage(<Object?>[zoneId, eventType, location]),
           (data) => reply.complete(
             backgroundCodec.decodeMessage(data) as List<Object?>?,
           ),
@@ -421,6 +426,75 @@ void main() {
       expect(received, ['zone-a:enter', 'zone-b:exit']);
     },
   );
+
+  test('handleEvents passes the zone, event and location', () async {
+    final received = <GeofenceEvent>[];
+    var answer = true;
+    platform.handleEvents(
+      onEvent: (event) async {
+        received.add(event);
+        return answer;
+      },
+    );
+    final at = DateTime.utc(2026, 12, 19, 10, 30);
+
+    expect(
+      await sendTrigger(
+        'zone-a',
+        '2',
+        LocationMessage(
+          latitude: 37.5,
+          longitude: -122.25,
+          timestampMs: at.millisecondsSinceEpoch,
+          accuracyMeters: 12.5,
+        ),
+      ),
+      [true],
+    );
+    answer = false;
+    expect(await sendTrigger('zone-b', '1'), [false]);
+
+    expect(readyCalls, 1);
+    expect(received.first.zoneId, 'zone-a');
+    expect(received.first.type, GeofenceEventType.exit);
+    final location = received.first.location!;
+    expect(location.coordinate.latitude.degrees, 37.5);
+    expect(location.coordinate.longitude.degrees, -122.25);
+    expect(location.timestamp, at);
+    expect(location.timestamp.isUtc, isTrue);
+    expect(location.accuracyMeters, 12.5);
+    expect(received.last.location, isNull);
+  });
+
+  test('an event does not print where the device is', () {
+    final event = GeofenceEvent(
+      zoneId: 'z',
+      type: GeofenceEventType.enter,
+      location: GeofenceLocation(
+        coordinate: LatLng.degree(37.5, -122.25),
+        timestamp: DateTime.utc(2026),
+      ),
+    );
+    expect('$event', contains('z, enter'));
+    expect('$event', isNot(contains('37.5')));
+    expect('$event', isNot(contains('122.25')));
+  });
+
+  test('handleTrigger still works when a trigger has a location', () async {
+    final received = <String>[];
+    platform.handleTrigger(
+      backgroundTriggerHandler: (zoneId, triggerType) async {
+        received.add('$zoneId:${triggerType.name}');
+        return true;
+      },
+    );
+    await sendTrigger(
+      'z',
+      '1',
+      LocationMessage(latitude: 1, longitude: 2, timestampMs: 3),
+    );
+    expect(received, ['z:enter']);
+  });
 
   test('handleTrigger maps the event type as before', () async {
     final received = <GeofenceEventType>[];

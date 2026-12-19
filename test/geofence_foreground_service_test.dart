@@ -31,6 +31,11 @@ class InvalidGeofenceForegroundServicePlatform extends PlatformInterface
   }
 
   @override
+  void handleEvents({required GeofenceEventHandler onEvent}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<bool> isForegroundServiceRunning() {
     throw UnimplementedError();
   }
@@ -118,6 +123,9 @@ class MockGeofenceForegroundServicePlatform
   }) {
     // No-op in mock
   }
+
+  @override
+  void handleEvents({required GeofenceEventHandler onEvent}) {}
 }
 
 void main() {

@@ -6,6 +6,9 @@
 // on the location device_test.dart calls inside: "keep", and "expires" that
 // ends after GEOFENCE_EXPIRY_SECONDS (default 120). Later launches change
 // nothing, so opening the app does not redo the setup.
+//
+// When "keep" is entered, the handler replaces it with "next", 2 km south: a
+// zone that was added while the app was not running.
 
 import 'dart:io';
 
@@ -22,10 +25,27 @@ const _expirySeconds = int.fromEnvironment(
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
-  GeofenceForegroundService().handleTrigger(
-    backgroundTriggerHandler: (zoneId, triggerType) async {
+  final service = GeofenceForegroundService();
+  service.handleEvents(
+    onEvent: (event) async {
       // ignore: avoid_print
-      print('SCENARIO_EVENT $zoneId:${triggerType.name}');
+      print(
+        'SCENARIO_EVENT ${event.zoneId}:${event.type.name} '
+        'located=${event.location != null}',
+      );
+      if (event.zoneId == 'keep' && event.type.isEnter) {
+        final removed = await service.removeGeofenceZone(zoneId: 'keep');
+        final added = await service.addGeofenceZone(
+          zone: Zone(
+            id: 'next',
+            radius: 200,
+            coordinates: [LatLng.degree(37.4039983, -122.084)],
+            triggers: const [GeofenceEventType.enter, GeofenceEventType.exit],
+          ),
+        );
+        // ignore: avoid_print
+        print('SCENARIO_SLID removed=$removed added=$added');
+      }
       return true;
     },
   );

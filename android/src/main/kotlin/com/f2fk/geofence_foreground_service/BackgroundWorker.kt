@@ -9,6 +9,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import com.f2fk.geofence_foreground_service.utils.DebugHelper
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
+import com.f2fk.geofence_foreground_service.utils.getTriggerLocation
 import com.google.common.util.concurrent.ListenableFuture
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -167,7 +168,7 @@ class BackgroundWorker(
 
     /** Dart is ready: hand it the trigger and finish with its answer. */
     private fun sendTrigger(dart: GeofenceBackgroundFlutterApi) {
-        dart.onTrigger(zoneId, payload) { reply ->
+        dart.onTrigger(zoneId, payload, workerParams.inputData.getTriggerLocation()) { reply ->
             reply.fold(
                 onSuccess = { wasSuccessful ->
                     stopEngine(if (wasSuccessful) Result.success() else Result.retry())

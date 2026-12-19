@@ -110,7 +110,24 @@ class StartServiceMessage {
   NotificationIconMessage? iconData;
 }
 
-/// Calls from the app's engine to the plugin.
+/// Where the device was when a geofence transition was detected.
+class LocationMessage {
+  LocationMessage({
+    required this.latitude,
+    required this.longitude,
+    required this.timestampMs,
+    this.accuracyMeters,
+  });
+
+  double latitude;
+  double longitude;
+
+  /// Milliseconds since the Unix epoch.
+  int timestampMs;
+  double? accuracyMeters;
+}
+
+/// Calls from the app's engine, or from a background engine, to the plugin.
 ///
 /// Failures that are errors today stay errors, with the same codes.
 @HostApi()
@@ -150,7 +167,8 @@ abstract class GeofenceBackgroundFlutterApi {
   /// `BackgroundTriggerHandler`.
   ///
   /// [eventType] is the transition as a decimal string, as both workers hold
-  /// it today. Android can have none.
+  /// it today. Android can have none. [location] is null when the platform had
+  /// none for the transition.
   @asyncCallback
-  bool onTrigger(String zoneId, String? eventType);
+  bool onTrigger(String zoneId, String? eventType, LocationMessage? location);
 }

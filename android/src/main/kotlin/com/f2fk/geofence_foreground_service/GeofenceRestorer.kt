@@ -8,10 +8,12 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.models.Zone
+import com.f2fk.geofence_foreground_service.utils.RestoreMarker
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.ZoneCodec
 import com.f2fk.geofence_foreground_service.utils.ZoneRestore
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
+import com.f2fk.geofence_foreground_service.utils.updateSettleLeftMs
 import com.google.android.gms.location.LocationServices
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,21 +26,53 @@ import java.util.concurrent.atomic.AtomicInteger
 object GeofenceRestorer {
     private const val TAG = "GeofenceRestorer"
 
-    // BroadcastReceiver.goAsync() gives roughly 10 seconds; stay safely under it.
+    // BroadcastReceiver.goAsync() gives roughly 10 seconds; stay safely under it. The update
+    // broadcast, which waits UPDATE_SETTLE_MS first, is a background one and gets 60.
     private const val TIMEOUT_MS = 8_000L
 
-    fun restore(context: Context, onComplete: () -> Unit) {
+    /**
+     * For when the plugin starts: restores if a reboot or an update happened whose broadcast
+     * never reached [GeofenceBootReceiver].
+     */
+    fun restoreIfMissed(context: Context) {
+        val waitMs = if (RestoreMarker.isRestorePending(context)) {
+            updateSettleLeftMs(RestoreMarker.updatedAtMs(context), System.currentTimeMillis())
+        } else {
+            0
+        }
+        restoreAfter(context, waitMs, restoreIfUnknown = false) {}
+    }
+
+    /**
+     * Restores after [waitMs], unless somebody else did by then. The restore is claimed only
+     * after the wait: if the process dies during it, the next start of the app restores.
+     */
+    fun restoreAfter(
+        context: Context,
+        waitMs: Long,
+        restoreIfUnknown: Boolean,
+        onComplete: () -> Unit
+    ) {
+        val claimAndRestore = {
+            if (RestoreMarker.claim(context, restoreIfUnknown)) {
+                Log.i(TAG, "Restoring zones after a reboot or an update")
+                restore(context, onComplete)
+            } else {
+                onComplete()
+            }
+        }
+        if (waitMs > 0) {
+            Handler(Looper.getMainLooper()).postDelayed(claimAndRestore, waitMs)
+        } else {
+            claimAndRestore()
+        }
+    }
+
+    private fun restore(context: Context, onComplete: () -> Unit) {
         val appContext = context.applicationContext
         val finished = AtomicBoolean(false)
         val finish = {
             if (finished.compareAndSet(false, true)) onComplete()
-        }
-
-        val zones = SharedPreferenceHelper.getStoredZones(appContext)
-        if (zones.isEmpty()) {
-            restartServiceIfNeeded(appContext)
-            finish()
-            return
         }
 
         Handler(Looper.getMainLooper()).postDelayed({
@@ -48,6 +82,30 @@ object GeofenceRestorer {
             }
         }, TIMEOUT_MS)
 
+        // The app may be running by now and changing zones itself.
+        GeofenceCalls.zoneChanges.run { done ->
+            val onRestored = {
+                restartServiceIfNeeded(appContext)
+                finish()
+                done()
+            }
+            try {
+                restoreZones(appContext, onRestored)
+            } catch (e: Exception) {
+                // Without an answer every later zone change would wait forever.
+                Log.e(TAG, "Could not restore the zones", e)
+                onRestored()
+            }
+        }
+    }
+
+    private fun restoreZones(appContext: Context, onRestored: () -> Unit) {
+        val zones = SharedPreferenceHelper.getStoredZones(appContext)
+        if (zones.isEmpty()) {
+            onRestored()
+            return
+        }
+
         val remaining = AtomicInteger(zones.size)
         zones.forEach { (zoneId, json) ->
             val zone = try {
@@ -55,18 +113,12 @@ object GeofenceRestorer {
             } catch (e: Exception) {
                 Log.e(TAG, "Dropping unreadable stored zone $zoneId", e)
                 SharedPreferenceHelper.removeStoredZone(appContext, zoneId)
-                if (remaining.decrementAndGet() == 0) {
-                    restartServiceIfNeeded(appContext)
-                    finish()
-                }
+                if (remaining.decrementAndGet() == 0) onRestored()
                 return@forEach
             }
 
             ZoneRestore.restore(zone, backend(appContext), System::currentTimeMillis) {
-                if (remaining.decrementAndGet() == 0) {
-                    restartServiceIfNeeded(appContext)
-                    finish()
-                }
+                if (remaining.decrementAndGet() == 0) onRestored()
             }
         }
     }

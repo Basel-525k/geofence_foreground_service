@@ -1,3 +1,15 @@
+## 1.6.2
+* Dart/Android/iOS: new `handleEvents`, like `handleTrigger` but with a `GeofenceEvent` that carries the location of the transition (coordinate, accuracy and time) when the platform has one. `handleTrigger` is unchanged
+* iOS: the background handler can add and remove zones, also when the app was terminated. Previously those calls returned `false` unless the app called `setPluginRegistrantCallback`
+* iOS: the app and the background handler now share one view of the monitored zones. Previously, with `setPluginRegistrantCallback`, a zone changed by one was unknown to the other, which could drop its events, report them twice, or fail an add with `REGION_LIMIT_REACHED`
+* iOS: background handlers run one at a time, in order, as on Android. Previously events that arrived together ran in parallel
+* iOS: the plugin asks for background time while a handler runs, or while a new zone waits for its initial state, so the app is not suspended halfway
+* iOS: removing a zone frees its place under the 20 zone limit at once. Previously an add right after a removal could fail with `REGION_LIMIT_REACHED`
+* Android: zones are no longer lost after an app update. Play services could drop them again right after the plugin had restored them, and nothing restored them after that. The plugin now waits 5 seconds after an update before it restores
+* Android: zones added or removed while the plugin restores zones wait for the restore to finish. Previously a zone removed in that moment could come back
+* Platform interface: added `handleEvents`. Test doubles that use `implements GeofenceForegroundServicePlatform` must add it
+* Device tests: zones changed from the background handler, event locations, handlers running one at a time, and zones added while the app was terminated. With Google Maps installed, an Android emulator now also checks the events after the process was killed
+
 ## 1.6.1
 * **Breaking:** removed `ApiMethods` and the `JsonKeys` constants that were deprecated in 1.6.0 (`zones`, `zoneId`, `channelId`, `contentTitle`, `contentText`, `serviceId`, `callbackHandle`, `isInDebugMode`, `locationUpdateMode`, `iconData`). The plugin has not used them since 1.6.0. Only code that imports `constants/api_methods.dart` or `constants/json_keys.dart` directly is affected
 * iOS: the minimum version is now 13 (was 12). Flutter 3.44, the oldest version the plugin supports, already requires it

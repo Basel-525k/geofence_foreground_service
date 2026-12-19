@@ -34,13 +34,23 @@ object RestoreMarker {
         val bootCount = Settings.Global.getInt(
             context.contentResolver, Settings.Global.BOOT_COUNT, -1
         )
-        val installedAt = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        } catch (e: Exception) {
-            -1L
-        }
-        return "$bootCount:$installedAt"
+        return "$bootCount:${updatedAtMs(context)}"
     }
+
+    /** When the app was installed or last updated, or -1 if that cannot be read. */
+    fun updatedAtMs(context: Context): Long = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+    } catch (e: Exception) {
+        -1L
+    }
+
+    /** Whether [claim] would say to restore when the plugin starts. Records nothing. */
+    fun isRestorePending(context: Context): Boolean =
+        decide(
+            SharedPreferenceHelper.getRestoreMarker(context),
+            current(context),
+            restoreIfUnknown = false
+        ) == Decision.RESTORE
 
     /**
      * Records the current marker and says whether the caller should restore. Only one caller

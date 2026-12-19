@@ -412,6 +412,67 @@ class StartServiceMessage {
   }
 }
 
+/// Where the device was when a geofence transition was detected.
+class LocationMessage {
+  LocationMessage({
+    required this.latitude,
+    required this.longitude,
+    required this.timestampMs,
+    this.accuracyMeters,
+  });
+
+  double latitude;
+
+  double longitude;
+
+  /// Milliseconds since the Unix epoch.
+  int timestampMs;
+
+  double? accuracyMeters;
+
+  List<Object?> _toList() {
+    return <Object?>[latitude, longitude, timestampMs, accuracyMeters];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static LocationMessage decode(Object result) {
+    result as List<Object?>;
+    return LocationMessage(
+      latitude: result[0]! as double,
+      longitude: result[1]! as double,
+      timestampMs: result[2]! as int,
+      accuracyMeters: result[3] as double?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LocationMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(latitude, other.latitude) &&
+        _deepEquals(longitude, other.longitude) &&
+        _deepEquals(timestampMs, other.timestampMs) &&
+        _deepEquals(accuracyMeters, other.accuracyMeters);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'LocationMessage(latitude: $latitude, longitude: $longitude, timestampMs: $timestampMs, accuracyMeters: $accuracyMeters)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -434,6 +495,9 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is StartServiceMessage) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
+    } else if (value is LocationMessage) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
     }
@@ -453,13 +517,15 @@ class _PigeonCodec extends StandardMessageCodec {
         return NotificationIconMessage.decode(readValue(buffer)!);
       case 133:
         return StartServiceMessage.decode(readValue(buffer)!);
+      case 134:
+        return LocationMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
   }
 }
 
-/// Calls from the app's engine to the plugin.
+/// Calls from the app's engine, or from a background engine, to the plugin.
 ///
 /// Failures that are errors today stay errors, with the same codes.
 class GeofenceHostApi {
@@ -661,8 +727,13 @@ abstract class GeofenceBackgroundFlutterApi {
   /// `BackgroundTriggerHandler`.
   ///
   /// [eventType] is the transition as a decimal string, as both workers hold
-  /// it today. Android can have none.
-  Future<bool> onTrigger(String zoneId, String? eventType);
+  /// it today. Android can have none. [location] is null when the platform had
+  /// none for the transition.
+  Future<bool> onTrigger(
+    String zoneId,
+    String? eventType,
+    LocationMessage? location,
+  );
 
   static void setUp(
     GeofenceBackgroundFlutterApi? api, {
@@ -685,8 +756,13 @@ abstract class GeofenceBackgroundFlutterApi {
           final List<Object?> args = message! as List<Object?>;
           final String arg_zoneId = args[0]! as String;
           final String? arg_eventType = args[1] as String?;
+          final LocationMessage? arg_location = args[2] as LocationMessage?;
           try {
-            final bool output = await api.onTrigger(arg_zoneId, arg_eventType);
+            final bool output = await api.onTrigger(
+              arg_zoneId,
+              arg_eventType,
+              arg_location,
+            );
             return wrapResponse(result: output);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

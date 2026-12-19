@@ -20,7 +20,20 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
         flutterPluginRegistrantCallback = callback
     }
 
+    /// The one instance every Flutter engine in the process talks to: the app's and the headless
+    /// ones that run background triggers. Regions belong to the app, not to an engine, so a zone
+    /// changed from one engine must be known to the others.
+    static let shared: GeofenceForegroundServicePlugin = {
+        let instance = GeofenceForegroundServicePlugin()
+        instance.locationManager.delegate = instance
+        instance.locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        instance.locationManager.distanceFilter = 1.0
+        return instance
+    }()
+
     private var locationManager = CLLocationManager()
+
+    private lazy var triggerQueue = TriggerQueue()
 
     /// Set by tests. Removal goes through this; `nil` means `locationManager`.
     var regionMonitorOverride: RegionMonitoring?
@@ -28,7 +41,19 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
 
     /// iOS never delivers an event for the state a region is already in when monitoring starts.
     /// Zones added with an initial trigger are parked here until `didDetermineState` answers.
-    private var pendingInitialTriggers: [String: Int] = [:]
+    private var pendingInitialTriggers: [String: Int] = [:] {
+        didSet {
+            // A zone added by a background handler gets its answer after the handler is done, and
+            // the app must still be running by then.
+            if pendingInitialTriggers.isEmpty {
+                initialStateBackgroundTime?.release()
+                initialStateBackgroundTime = nil
+            } else if initialStateBackgroundTime == nil {
+                initialStateBackgroundTime = BackgroundTime(name: "geofence_initial_state")
+            }
+        }
+    }
+    private var initialStateBackgroundTime: BackgroundTime?
 
     /// `didDetermineState` answers `.unknown` while Core Location has no fix yet. Such a zone stays
     /// pending and is asked again on the next location update and on a short timer (for
@@ -46,11 +71,14 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     private var settleTimers: [String: Timer] = [:]
 
     /// Zones this instance started monitoring. `monitoredRegions` is updated asynchronously by the
-    /// OS, so right after an add it can still miss the new region; the union of both is the truth.
+    /// OS, so right after an add it can still miss the new region, and right after a removal it can
+    /// still list the old one.
     var startedZoneIds: Set<String> = []
 
-    private var monitoredZoneIds: Set<String> {
-        startedZoneIds.union(regionMonitor.monitoredRegions.map { $0.identifier })
+    var monitoredZoneIds: Set<String> {
+        Set(regionMonitor.monitoredRegions.map { $0.identifier })
+            .subtracting(removedZoneIds)
+            .union(startedZoneIds)
     }
 
     /// Zones this instance removed and has not added again. Core Location can still deliver an
@@ -66,15 +94,7 @@ public class GeofenceForegroundServicePlugin: NSObject, FlutterPlugin {
     private static let maxMonitoredRegions = 20
 
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let instance = GeofenceForegroundServicePlugin()
-
-        instance.locationManager.delegate = instance
-
-        instance.locationManager.desiredAccuracy = kCLLocationAccuracyBest
-        instance.locationManager.distanceFilter = 1.0
-
-        GeofenceHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
-        registrar.addApplicationDelegate(instance)
+        GeofenceHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: shared)
     }
 
     /// Removes the zone from Core Location. Zone ids that are not monitored are a success, as on
@@ -516,15 +536,14 @@ extension GeofenceForegroundServicePlugin: CLLocationManagerDelegate {
             return
         }
 
-        let operationQueue = OperationQueue()
         // Create an operation that performs the main part of the background task
         let operation = BackgroundTaskOperation(
             zoneID: zoneID,
             triggerType: triggerType,
+            location: locationManager.location.flatMap(LocationMessage.init(location:)),
             flutterPluginRegistrantCallback: GeofenceForegroundServicePlugin.flutterPluginRegistrantCallback
         )
 
-        // Start the operation
-        operationQueue.addOperation(operation)
+        triggerQueue.add(operation)
     }
 }

@@ -348,6 +348,118 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(outcome.plugin.removedZoneIds, [])
   }
 
+  func testARemovedZoneFreesItsSlotBeforeCoreLocationHasCaughtUp() {
+    // Full, and `monitoredRegions` keeps listing the removed region, as it does on a device.
+    let plugin = GeofenceForegroundServicePlugin()
+    plugin.regionMonitorOverride = FakeRegionMonitor((0..<20).map { "zone-\($0)" })
+    XCTAssertEqual(add("next", to: plugin), "REGION_LIMIT_REACHED")
+
+    plugin.removeGeofence(zoneId: "zone-0") { _ in }
+    XCTAssertEqual(plugin.monitoredZoneIds.count, 19)
+    XCTAssertNil(add("next", to: plugin))
+    XCTAssertEqual(add("one-more", to: plugin), "REGION_LIMIT_REACHED")
+  }
+
+  /// The error code, or nil when the zone was added.
+  private func add(_ zoneId: String, to plugin: GeofenceForegroundServicePlugin) -> String? {
+    var code: String?
+    plugin.addGeofence(zone: message(id: zoneId)) {
+      if case .failure(let error) = $0 { code = (error as? FlutterError)?.code ?? "\(error)" }
+    }
+    return code
+  }
+
+  // MARK: - Trigger queue
+
+  private func operation(_ body: @escaping (@escaping () -> Void) -> Void) -> BackgroundTaskOperation {
+    let operation = BackgroundTaskOperation(
+      zoneID: "home", triggerType: 1, flutterPluginRegistrantCallback: nil)
+    operation.performOverride = { complete in body { complete(.newData) } }
+    return operation
+  }
+
+  func testTriggersRunOneAtATimeInOrder() {
+    let queue = TriggerQueue(provider: FakeBackgroundTime().provider)
+    var log: [String] = []
+    let finished = expectation(description: "all ran")
+    for i in 0..<4 {
+      queue.add(
+        operation { done in
+          log.append("start \(i)")
+          // The earlier ones take longer, so running them together would reorder the log.
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 - Double(i) * 0.02) {
+            log.append("end \(i)")
+            done()
+            if i == 3 { finished.fulfill() }
+          }
+        })
+    }
+    wait(for: [finished], timeout: 5)
+    XCTAssertEqual(log, (0..<4).flatMap { ["start \($0)", "end \($0)"] })
+  }
+
+  func testEveryTriggerHoldsBackgroundTimeUntilItIsDone() {
+    let time = FakeBackgroundTime()
+    let queue = TriggerQueue(provider: time.provider)
+    var completions: [() -> Void] = []
+    for _ in 0..<2 { queue.add(operation { completions.append($0) }) }
+    // Held from arrival, also for the one that has to wait.
+    XCTAssertEqual(time.held.count, 2)
+
+    spin(0.2)
+    XCTAssertEqual(completions.count, 1)
+    completions[0]()
+    spin(0.2)
+    XCTAssertEqual(time.held.count, 1)
+    XCTAssertEqual(completions.count, 2)
+    completions[1]()
+    spin(0.2)
+    XCTAssertEqual(time.held.count, 0)
+  }
+
+  func testExpiredBackgroundTimeIsEndedOnce() {
+    let time = FakeBackgroundTime()
+    let background = BackgroundTime(name: "test", provider: time.provider)
+    time.expireAll()
+    XCTAssertEqual(time.ended, 1)
+    background.release()
+    XCTAssertEqual(time.ended, 1)
+  }
+
+  // MARK: - Location
+
+  func testALocationBecomesAMessage() {
+    let location = CLLocation(
+      coordinate: CLLocationCoordinate2D(latitude: 37.5, longitude: -122.25), altitude: 0,
+      horizontalAccuracy: 12.5, verticalAccuracy: -1,
+      timestamp: Date(timeIntervalSince1970: 1_766_140_200.25))
+    let message = LocationMessage(location: location)
+    XCTAssertEqual(message?.latitude, 37.5)
+    XCTAssertEqual(message?.longitude, -122.25)
+    XCTAssertEqual(message?.accuracyMeters, 12.5)
+    XCTAssertEqual(message?.timestampMs, 1_766_140_200_250)
+  }
+
+  func testAnInvalidLocationIsNotSent() {
+    let invalid = CLLocation(
+      coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0), altitude: 0,
+      horizontalAccuracy: -1, verticalAccuracy: -1, timestamp: Date())
+    XCTAssertNil(LocationMessage(location: invalid))
+  }
+
+  func testWorkerPassesTheLocationToDart() {
+    let session = FakeSession()
+    let location = LocationMessage(
+      latitude: 1, longitude: 2, timestampMs: 3, accuracyMeters: nil)
+    BackgroundWorker(
+      zoneID: "home", triggerType: 1, location: location, flutterPluginRegistrantCallback: nil
+    ).run(session: session, timeout: 5) { _ in }
+    session.ready()
+    XCTAssertEqual(session.sentLocation?.latitude, 1)
+    XCTAssertEqual(session.sentLocation?.longitude, 2)
+    session.reply?(.success(true))
+  }
+
   func testRegionsCompareByArea() {
     let center = CLLocationCoordinate2D(latitude: 1, longitude: 2)
     let a = CLCircularRegion(center: center, radius: 100, identifier: "z")
@@ -372,6 +484,7 @@ private final class FakeSession: BackgroundSession {
   private var onReady: (() -> Void)?
   private(set) var sentZoneId: String?
   private(set) var sentEventType: String?
+  private(set) var sentLocation: LocationMessage?
   private(set) var sendCount = 0
   private(set) var reply: ((Result<Bool, PigeonError>) -> Void)?
   private(set) var shutDownCount = 0
@@ -381,9 +494,11 @@ private final class FakeSession: BackgroundSession {
   }
 
   func sendTrigger(
-    zoneId: String, eventType: String, completion: @escaping (Result<Bool, PigeonError>) -> Void
+    zoneId: String, eventType: String, location: LocationMessage?,
+    completion: @escaping (Result<Bool, PigeonError>) -> Void
   ) {
     sentZoneId = zoneId
+    sentLocation = location
     sentEventType = eventType
     sendCount += 1
     reply = completion
@@ -408,4 +523,26 @@ private final class FakeRegionMonitor: RegionMonitoring {
   }
 
   func stopMonitoring(for region: CLRegion) { stopped.append(region.identifier) }
+}
+
+private final class FakeBackgroundTime {
+  private var next = 1
+  private(set) var held: [UIBackgroundTaskIdentifier: () -> Void] = [:]
+  private(set) var ended = 0
+
+  var provider: BackgroundTimeProvider {
+    BackgroundTimeProvider(
+      begin: { _, onExpired in
+        let identifier = UIBackgroundTaskIdentifier(rawValue: self.next)
+        self.next += 1
+        self.held[identifier] = onExpired
+        return identifier
+      },
+      end: {
+        self.held.removeValue(forKey: $0)
+        self.ended += 1
+      })
+  }
+
+  func expireAll() { held.values.forEach { $0() } }
 }

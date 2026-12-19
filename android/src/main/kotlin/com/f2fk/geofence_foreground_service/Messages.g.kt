@@ -445,6 +445,60 @@ data class StartServiceMessage (
     return "StartServiceMessage(notificationChannelId=$notificationChannelId, contentTitle=$contentTitle, contentText=$contentText, serviceId=$serviceId, callbackHandle=$callbackHandle, isInDebugMode=$isInDebugMode, locationUpdateMode=$locationUpdateMode, iconData=$iconData)"
   }
 }
+
+/**
+ * Where the device was when a geofence transition was detected.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class LocationMessage (
+  val latitude: Double,
+  val longitude: Double,
+  /** Milliseconds since the Unix epoch. */
+  val timestampMs: Long,
+  val accuracyMeters: Double? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): LocationMessage {
+      val latitude = pigeonVar_list[0] as Double
+      val longitude = pigeonVar_list[1] as Double
+      val timestampMs = pigeonVar_list[2] as Long
+      val accuracyMeters = pigeonVar_list[3] as Double?
+      return LocationMessage(latitude, longitude, timestampMs, accuracyMeters)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      latitude,
+      longitude,
+      timestampMs,
+      accuracyMeters,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as LocationMessage
+    return MessagesPigeonUtils.deepEquals(this.latitude, other.latitude) && MessagesPigeonUtils.deepEquals(this.longitude, other.longitude) && MessagesPigeonUtils.deepEquals(this.timestampMs, other.timestampMs) && MessagesPigeonUtils.deepEquals(this.accuracyMeters, other.accuracyMeters)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.latitude)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.longitude)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.timestampMs)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.accuracyMeters)
+    return result
+  }
+  override fun toString(): String {
+    return "LocationMessage(latitude=$latitude, longitude=$longitude, timestampMs=$timestampMs, accuracyMeters=$accuracyMeters)"
+  }
+}
 private open class MessagesPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -473,6 +527,11 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
           StartServiceMessage.fromList(it)
         }
       }
+      134.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          LocationMessage.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -498,6 +557,10 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(133)
         writeValue(stream, value.toList())
       }
+      is LocationMessage -> {
+        stream.write(134)
+        writeValue(stream, value.toList())
+      }
       else -> super.writeValue(stream, value)
     }
   }
@@ -505,7 +568,7 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
 
 
 /**
- * Calls from the app's engine to the plugin.
+ * Calls from the app's engine, or from a background engine, to the plugin.
  *
  * Failures that are errors today stay errors, with the same codes.
  *
@@ -715,14 +778,15 @@ class GeofenceBackgroundFlutterApi(private val binaryMessenger: BinaryMessenger,
    * `BackgroundTriggerHandler`.
    *
    * [eventType] is the transition as a decimal string, as both workers hold
-   * it today. Android can have none.
+   * it today. Android can have none. [location] is null when the platform had
+   * none for the transition.
    */
-  fun onTrigger(zoneIdArg: String, eventTypeArg: String?, callback: (Result<Boolean>) -> Unit)
+  fun onTrigger(zoneIdArg: String, eventTypeArg: String?, locationArg: LocationMessage?, callback: (Result<Boolean>) -> Unit)
 {
     val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
     val channelName = "dev.flutter.pigeon.geofence_foreground_service.GeofenceBackgroundFlutterApi.onTrigger$separatedMessageChannelSuffix"
     val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
-    channel.send(listOf(zoneIdArg, eventTypeArg)) {
+    channel.send(listOf(zoneIdArg, eventTypeArg, locationArg)) {
       if (it is List<*>) {
         if (it.size > 1) {
           callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))

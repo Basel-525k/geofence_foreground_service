@@ -17,6 +17,7 @@ import 'package:geofence_foreground_service/constants/geofence_event_type.dart';
 import 'package:geofence_foreground_service/constants/location_update_mode.dart';
 import 'package:geofence_foreground_service/exports.dart';
 import 'package:geofence_foreground_service/geofence_foreground_service.dart';
+import 'package:geofence_foreground_service/models/geofence_event.dart';
 import 'package:geofence_foreground_service/models/notification_icon_data.dart';
 import 'package:geofence_foreground_service/models/zone.dart';
 import 'package:integration_test/integration_test.dart';
@@ -29,7 +30,8 @@ const _enabled = bool.fromEnvironment('GEOFENCE_DEVICE_TESTS');
 /// Whether the Android device has network location (Wi-Fi, cell). Play services
 /// checks geofences with network location only when the service does not ask
 /// for GPS itself (locationUpdateMode balanced and off), and an emulator has
-/// none. Pass --dart-define=GEOFENCE_NETWORK_LOCATION=true on a real phone.
+/// none of its own. Pass --dart-define=GEOFENCE_NETWORK_LOCATION=true on a real
+/// phone, or on an emulator to have the runner fake it.
 const _hasNetworkLocation = bool.fromEnvironment('GEOFENCE_NETWORK_LOCATION');
 const _portName = 'geofence_device_test';
 
@@ -40,32 +42,83 @@ final _outside = LatLng.degree(37.4399983, -122.084);
 // 300 m north of [_inside]: outside a 200 m circle, inside a 400 m one.
 final _nearEdge = LatLng.degree(37.4246932, -122.084);
 
+/// Where zone "slide-[step]" sits: [_inside], then 2 km further south each step.
+LatLng _slidePoint(int step) =>
+    LatLng.degree(37.4219983 - step * 0.018, -122.084);
+
+/// How long the handler of a "serial-" zone works.
+const _serialWork = Duration(seconds: 3);
+
 const _eventTimeout = Duration(minutes: 4);
 const _quietPeriod = Duration(seconds: 20);
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
-  GeofenceForegroundService().handleTrigger(
-    backgroundTriggerHandler: (zoneId, triggerType) async {
-      final event = '$zoneId:${triggerType.name}';
+  GeofenceForegroundService().handleEvents(
+    onEvent: (geofenceEvent) async {
+      final zoneId = geofenceEvent.zoneId;
+      final event = '$zoneId:${geofenceEvent.type.name}';
       // ignore: avoid_print
       print('DEVICE_TEST_EVENT $event');
       final main = IsolateNameServer.lookupPortByName(_portName);
       if (main == null) return true;
-      final reply = ReceivePort();
-      main.send([event, reply.sendPort]);
-      final answer = await reply.first.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () => true,
-      );
-      reply.close();
+      final location = geofenceEvent.location;
+      Future<Object?> report(String event) async {
+        final reply = ReceivePort();
+        main.send([
+          event,
+          reply.sendPort,
+          if (location != null)
+            [
+              location.coordinate.latitude.degrees,
+              location.coordinate.longitude.degrees,
+              location.accuracyMeters,
+              location.timestamp.millisecondsSinceEpoch,
+            ],
+        ]);
+        final answer = await reply.first.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => true,
+        );
+        reply.close();
+        return answer;
+      }
+
+      final answer = await report(event);
+      await _actInBackground(zoneId, geofenceEvent.type, report);
       if (answer == 'throw') throw StateError('the test asked to throw');
       return answer as bool;
     },
   );
 }
 
+/// What some zones' handler does to the zones, from the background isolate.
+Future<void> _actInBackground(
+  String zoneId,
+  GeofenceEventType type,
+  Future<Object?> Function(String event) report,
+) async {
+  final service = GeofenceForegroundService();
+  if (zoneId.startsWith('slide-') && type.isEnter) {
+    // A sliding window: drop the zone just reached and watch the next one.
+    final next = int.parse(zoneId.split('-').last) + 1;
+    final removed = await service.removeGeofenceZone(zoneId: zoneId);
+    final added = await service.addGeofenceZone(
+      zone: _zone('slide-$next', at: _slidePoint(next)),
+    );
+    await report('$zoneId:removed=$removed,added=$added');
+  } else if (zoneId == 'nest-outer' && type.isEnter) {
+    await service.addGeofenceZone(zone: _zone('nest-inner'));
+  } else if (zoneId.startsWith('serial-')) {
+    await Future<void>.delayed(_serialWork);
+    await report('$zoneId:done');
+  }
+}
+
 final _received = <String>[];
+
+/// The location each event came with, by event.
+final _locations = <String, GeofenceLocation?>{};
 
 /// What the handler answers for an event, one entry per delivery. Default true.
 final _answers = <String, List<Object>>{};
@@ -123,6 +176,22 @@ Future<void> _host(String command, [List<Object> args = const []]) async {
 Future<void> _moveTo(LatLng point) async {
   await _host('move', [point.latitude.degrees, point.longitude.degrees]);
   status.moved(_placeName(point));
+}
+
+/// Moves the device out of the test zones and waits until the OS knows it.
+///
+/// Until then it can still place the device where the last test left it, and a
+/// new zone there would rightly report an enter that the next test does not
+/// expect.
+Future<void> _settleOutside() async {
+  await _moveTo(_outside);
+  _received.clear();
+  expect(
+    await _service.addGeofenceZone(zone: _zone('settled', at: _outside)),
+    isTrue,
+  );
+  await _expectEvent('settled:enter');
+  expect(await _service.removeGeofenceZone(zoneId: 'settled'), isTrue);
 }
 
 String _placeName(LatLng point) {
@@ -185,6 +254,7 @@ void _deviceTest(
     (tester) async {
       _received.clear();
       _answers.clear();
+      _locations.clear();
       await tester.pumpWidget(const DeviceTestStatusView());
       status.startTest(description);
       var ok = false;
@@ -211,8 +281,20 @@ void main() {
     IsolateNameServer.removePortNameMapping(_portName);
     IsolateNameServer.registerPortWithName(port.sendPort, _portName);
     port.listen((message) {
-      final [event as String, reply as SendPort] = message as List<Object?>;
+      final [event as String, reply as SendPort, ...rest] =
+          message as List<Object?>;
       _received.add(event);
+      _locations[event] = switch (rest) {
+        [
+          [final double lat, final double lng, final double? acc, final int at],
+        ] =>
+          GeofenceLocation(
+            coordinate: LatLng.degree(lat, lng),
+            accuracyMeters: acc,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+          ),
+        _ => null,
+      };
       status.event(event);
       final queue = _answers[event];
       reply.send(queue != null && queue.isNotEmpty ? queue.removeAt(0) : true);
@@ -228,12 +310,13 @@ void main() {
     // Registers the background callback, so any subset of the tests can run.
     expect(await _start(), isTrue);
     await _service.removeAllGeoFences();
+    await _settleOutside();
   });
 
   tearDown(() async {
     if (!_enabled) return;
     await _service.removeAllGeoFences();
-    await _moveTo(_outside);
+    await _settleOutside();
   });
 
   tearDownAll(() async {
@@ -629,6 +712,112 @@ void main() {
     await _expectEvent('boom:enter');
     await _moveTo(_outside);
     await _expectEvent('boom:exit');
+  });
+
+  _deviceTest('events carry the location of the transition', () async {
+    void expectNear(String event, LatLng place) {
+      final location = _locations[event];
+      expect(location, isNotNull, reason: event);
+      final at = location!.coordinate;
+      expect(
+        at.latitude.degrees,
+        closeTo(place.latitude.degrees, 0.0005),
+        reason: event,
+      );
+      expect(
+        at.longitude.degrees,
+        closeTo(place.longitude.degrees, 0.0005),
+        reason: event,
+      );
+      expect(location.accuracyMeters, greaterThan(0), reason: event);
+      expect(
+        DateTime.now().difference(location.timestamp).abs(),
+        lessThan(const Duration(minutes: 5)),
+        reason: event,
+      );
+    }
+
+    expect(await _service.addGeofenceZone(zone: _zone('where')), isTrue);
+    await _moveTo(_inside);
+    await _expectEvent('where:enter');
+    expectNear('where:enter', _inside);
+    await _moveTo(_outside);
+    await _expectEvent('where:exit');
+    expectNear('where:exit', _outside);
+  });
+
+  _deviceTest('the background handler can slide a full window of zones '
+      'along, and the app sees its changes', () async {
+    final limit = Platform.isAndroid ? 100 : 20;
+    // Removed by the app, added again by the handler: its events must arrive.
+    expect(
+      await _service.addGeofenceZone(
+        zone: _zone('slide-1', at: LatLng.degree(5, 5)),
+      ),
+      isTrue,
+    );
+    expect(await _service.removeGeofenceZone(zoneId: 'slide-1'), isTrue);
+    expect(
+      await _service.addGeofenceZones(
+        zones: [
+          _zone('slide-0', at: _slidePoint(0)),
+          for (var i = 1; i < limit; i++)
+            _zone('far-$i', at: LatLng.degree(10 + i * 0.01, 10)),
+        ],
+      ),
+      isTrue,
+    );
+
+    for (var step = 0; step < 3; step++) {
+      await _moveTo(_slidePoint(step));
+      await _expectEvent('slide-$step:enter');
+      await _expectEvent('slide-$step:removed=true,added=true');
+    }
+
+    // The window is still exactly full, also in the app's eyes.
+    expect(await _service.addGeofenceZone(zone: _zone('over')), isFalse);
+    expect(await _service.removeGeofenceZone(zoneId: 'far-1'), isTrue);
+    expect(
+      await _service.addGeofenceZone(
+        zone: _zone('fits', at: LatLng.degree(11, 11)),
+      ),
+      isTrue,
+    );
+
+    // A zone the handler removed stays silent when the device comes back.
+    await _moveTo(_slidePoint(0));
+    await Future<void>.delayed(_quietPeriod);
+    expect(_count('slide-0:enter'), 1, reason: 'Received: $_received');
+  }, minutes: 20);
+
+  _deviceTest(
+    'a zone added by the background handler reports its initial state',
+    () async {
+      await _moveTo(_inside);
+      expect(await _service.addGeofenceZone(zone: _zone('nest-outer')), isTrue);
+      await _expectEvent('nest-outer:enter');
+      await _expectEvent('nest-inner:enter');
+    },
+  );
+
+  _deviceTest('handlers run one at a time', () async {
+    const ids = ['serial-a', 'serial-b', 'serial-c'];
+    expect(
+      await _service.addGeofenceZones(zones: [for (final id in ids) _zone(id)]),
+      isTrue,
+    );
+    await _moveTo(_inside);
+    for (final id in ids) {
+      await _expectEvent('$id:done');
+    }
+    expect(_received, hasLength(6));
+    for (var i = 0; i < 6; i += 2) {
+      final zoneId = _received[i].split(':').first;
+      expect(_received.sublist(i, i + 2), [
+        '$zoneId:enter',
+        '$zoneId:done',
+      ], reason: 'Received: $_received');
+    }
   });
 
   _deviceTest('events arrive while the app is in the background', () async {

@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import com.f2fk.geofence_foreground_service.utils.SerialQueue
 import com.google.android.gms.tasks.Task
 
 /**
@@ -21,6 +22,13 @@ object GeofenceCalls {
 
     class TimeoutError(timeoutMs: Long) :
         Exception("Google Play services did not answer within $timeoutMs ms")
+
+    /**
+     * Changes of the zones, shared by every engine in the process and by [GeofenceRestorer].
+     * Without it an add or a remove can land in the middle of a batch or a restore, which then
+     * undoes a call that reported success.
+     */
+    internal val zoneChanges = SerialQueue()
 
     private var lastToken = 0L
     private val lastTokenByZoneId = mutableMapOf<String, Long>()

@@ -440,6 +440,59 @@ struct StartServiceMessage: Hashable, CustomStringConvertible {
   }
 }
 
+/// Where the device was when a geofence transition was detected.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct LocationMessage: Hashable, CustomStringConvertible {
+  var latitude: Double
+  var longitude: Double
+  /// Milliseconds since the Unix epoch.
+  var timestampMs: Int64
+  var accuracyMeters: Double? = nil
+
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ pigeonVar_list: [Any?]) -> LocationMessage? {
+    let latitude = pigeonVar_list[0] as! Double
+    let longitude = pigeonVar_list[1] as! Double
+    let timestampMs = pigeonVar_list[2] as! Int64
+    let accuracyMeters: Double? = nilOrValue(pigeonVar_list[3])
+
+    return LocationMessage(
+      latitude: latitude,
+      longitude: longitude,
+      timestampMs: timestampMs,
+      accuracyMeters: accuracyMeters
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      latitude,
+      longitude,
+      timestampMs,
+      accuracyMeters,
+    ]
+  }
+  static func == (lhs: LocationMessage, rhs: LocationMessage) -> Bool {
+    if Swift.type(of: lhs) != Swift.type(of: rhs) {
+      return false
+    }
+    return MessagesPigeonInternal.deepEquals(lhs.latitude, rhs.latitude) && MessagesPigeonInternal.deepEquals(lhs.longitude, rhs.longitude) && MessagesPigeonInternal.deepEquals(lhs.timestampMs, rhs.timestampMs) && MessagesPigeonInternal.deepEquals(lhs.accuracyMeters, rhs.accuracyMeters)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine("LocationMessage")
+    MessagesPigeonInternal.deepHash(value: latitude, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: longitude, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: timestampMs, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: accuracyMeters, hasher: &hasher)
+  }
+
+  public var description: String {
+    return "LocationMessage(latitude: \(String(describing: latitude)), longitude: \(String(describing: longitude)), timestampMs: \(String(describing: timestampMs)), accuracyMeters: \(String(describing: accuracyMeters)))"
+  }
+}
+
 private class MessagesPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
@@ -457,6 +510,8 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
       return NotificationIconMessage.fromList(self.readValue() as! [Any?])
     case 133:
       return StartServiceMessage.fromList(self.readValue() as! [Any?])
+    case 134:
+      return LocationMessage.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
     }
@@ -480,6 +535,9 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? StartServiceMessage {
       super.writeByte(133)
       super.writeValue(value.toList())
+    } else if let value = value as? LocationMessage {
+      super.writeByte(134)
+      super.writeValue(value.toList())
     } else {
       super.writeValue(value)
     }
@@ -501,7 +559,7 @@ class MessagesPigeonCodec: FlutterStandardMessageCodec, @unchecked Sendable {
 }
 
 
-/// Calls from the app's engine to the plugin.
+/// Calls from the app's engine, or from a background engine, to the plugin.
 ///
 /// Failures that are errors today stay errors, with the same codes.
 ///
@@ -673,8 +731,9 @@ protocol GeofenceBackgroundFlutterApiProtocol {
   /// `BackgroundTriggerHandler`.
   ///
   /// [eventType] is the transition as a decimal string, as both workers hold
-  /// it today. Android can have none.
-  func onTrigger(zoneId zoneIdArg: String, eventType eventTypeArg: String?, completion: @escaping (Result<Bool, PigeonError>) -> Void)
+  /// it today. Android can have none. [location] is null when the platform had
+  /// none for the transition.
+  func onTrigger(zoneId zoneIdArg: String, eventType eventTypeArg: String?, location locationArg: LocationMessage?, completion: @escaping (Result<Bool, PigeonError>) -> Void)
 }
 class GeofenceBackgroundFlutterApi: GeofenceBackgroundFlutterApiProtocol {
   private let binaryMessenger: FlutterBinaryMessenger
@@ -690,11 +749,12 @@ class GeofenceBackgroundFlutterApi: GeofenceBackgroundFlutterApiProtocol {
   /// `BackgroundTriggerHandler`.
   ///
   /// [eventType] is the transition as a decimal string, as both workers hold
-  /// it today. Android can have none.
-  func onTrigger(zoneId zoneIdArg: String, eventType eventTypeArg: String?, completion: @escaping (Result<Bool, PigeonError>) -> Void) {
+  /// it today. Android can have none. [location] is null when the platform had
+  /// none for the transition.
+  func onTrigger(zoneId zoneIdArg: String, eventType eventTypeArg: String?, location locationArg: LocationMessage?, completion: @escaping (Result<Bool, PigeonError>) -> Void) {
     let channelName: String = "dev.flutter.pigeon.geofence_foreground_service.GeofenceBackgroundFlutterApi.onTrigger\(messageChannelSuffix)"
     let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
-    channel.sendMessage([zoneIdArg, eventTypeArg] as [Any?]) { response in
+    channel.sendMessage([zoneIdArg, eventTypeArg, locationArg] as [Any?]) { response in
       guard let listResponse = response as? [Any?] else {
         completion(.failure(createConnectionError(withChannelName: channelName)))
         return

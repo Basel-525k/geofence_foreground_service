@@ -136,6 +136,8 @@ object SharedPreferenceHelper {
         }
     }
 
+    fun getRestoreMarker(ctx: Context): String? = ctx.prefs().getString(RESTORE_MARKER_KEY, null)
+
     /**
      * Atomically reads the restore marker and, if [change] returns a new value, stores it.
      * Returns what [change] returns as its second value.

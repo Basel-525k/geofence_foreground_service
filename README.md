@@ -97,7 +97,11 @@ void callbackDispatcher() async {
 
 Return `true` when the work succeeded. The handler has **3 minutes** to complete on both platforms,
 after which it is stopped and counts as failed. Returning `false` makes Android run the handler
-again later; iOS does not retry.
+again later; iOS does not retry. While the app is in the background iOS usually allows much less
+than 3 minutes (about 30 seconds), so keep the handler short.
+
+Handlers run one at a time, in the order the events happened. A handler that takes long delays the
+events after it.
 
 Then create an instance of the plugin to initiate it and assign GeoFences to it
 
@@ -160,6 +164,52 @@ const NotificationIconData(
   resPrefix: ResourcePrefix.ic,
   name: 'launcher',
 )
+```
+
+## Getting the location of an event
+
+Call `handleEvents` instead of `handleTrigger` to also get where the device was when the transition
+was detected:
+
+```dart
+@pragma('vm:entry-point')
+void callbackDispatcher() {
+  GeofenceForegroundService().handleEvents(
+    onEvent: (event) async {
+      final location = event.location; // can be null
+      if (location != null) {
+        log('${location.coordinate} ±${location.accuracyMeters} m at ${location.timestamp}');
+      }
+      return true;
+    },
+  );
+}
+```
+
+`GeofenceEvent` is in `models/geofence_event.dart`. The location is null when the platform had none,
+and it can be older than the event, so check its `timestamp` and `accuracyMeters`.
+
+## Changing zones from the background handler
+
+The handler can call `addGeofenceZone`, `addGeofenceZones`, `removeGeofenceZone` and
+`removeAllGeoFences` on both platforms, also when the event started a terminated app. This lets you
+watch more places than the OS limit, by replacing zones as the device moves. When the limit is
+reached, remove a zone before you add the next one.
+
+An event that happened before its zone was removed can still be waiting for its turn, and is then
+delivered after the removal.
+
+On iOS, to use **other** plugins in the handler, the app has to register them for background engines.
+Plugins that do not need registration, and this one, work without it:
+
+```swift
+// AppDelegate.swift
+import geofence_foreground_service
+
+// in application(_:didFinishLaunchingWithOptions:)
+GeofenceForegroundServicePlugin.setPluginRegistrantCallback { registry in
+  GeneratedPluginRegistrant.register(with: registry)
+}
 ```
 
 ## Knowing the starting state
@@ -273,6 +323,9 @@ back. To stop geofencing completely, call `removeAllGeoFences` as well.
 - On **Android 12+** the system does not let a killed service restart itself from the background,
   so the foreground notification and location updates only come back with the next geofence
   transition or when the app is opened. Geofence registrations themselves are unaffected.
+- After an app update on Android, zones are registered again about 5 seconds later, because Google
+  Play services is still dropping the old ones until then. A zone the device is in at that moment
+  reports its initial event again.
 - The background location permission is required on Android. If it is revoked, the service stops
   and posts a "Permission Required" notification.
 - Methods resolve to `false` (and log the reason with `dart:developer`) instead of throwing, both

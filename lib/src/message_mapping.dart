@@ -1,5 +1,8 @@
+import 'package:latlng/latlng.dart';
+
 import '../constants/json_keys.dart';
 import '../constants/location_update_mode.dart';
+import '../models/geofence_event.dart';
 import '../models/notification_icon_data.dart';
 import '../models/zone.dart';
 import 'messages.g.dart';
@@ -51,3 +54,13 @@ NotificationIconMessage notificationIconToMessage(NotificationIconData data) {
     backgroundColorRgb: json[JsonKeys.backgroundColorRgb] as String?,
   );
 }
+
+GeofenceLocation locationFromMessage(LocationMessage message) =>
+    GeofenceLocation(
+      coordinate: LatLng.degree(message.latitude, message.longitude),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(
+        message.timestampMs,
+        isUtc: true,
+      ),
+      accuracyMeters: message.accuracyMeters,
+    );

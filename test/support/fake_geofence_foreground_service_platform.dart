@@ -14,6 +14,7 @@ class FakeGeofenceForegroundServicePlatform
   final Set<String> registeredZoneIds = <String>{};
 
   BackgroundTriggerHandler? lastBackgroundTriggerHandler;
+  GeofenceEventHandler? lastEventHandler;
   LocationUpdateMode? lastLocationUpdateMode;
 
   @override
@@ -42,6 +43,11 @@ class FakeGeofenceForegroundServicePlatform
     required BackgroundTriggerHandler backgroundTriggerHandler,
   }) {
     lastBackgroundTriggerHandler = backgroundTriggerHandler;
+  }
+
+  @override
+  void handleEvents({required GeofenceEventHandler onEvent}) {
+    lastEventHandler = onEvent;
   }
 
   @override

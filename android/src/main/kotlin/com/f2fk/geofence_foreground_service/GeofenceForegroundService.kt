@@ -33,6 +33,7 @@ import com.f2fk.geofence_foreground_service.utils.ZoneCodec
 import com.f2fk.geofence_foreground_service.utils.TriggerFilter
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
 import com.f2fk.geofence_foreground_service.utils.ServiceConfig
+import com.f2fk.geofence_foreground_service.utils.putTriggerLocation
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.Granularity
@@ -296,6 +297,14 @@ class GeofenceForegroundService : Service() {
                 // Several geofences can fire for one transition (overlapping zones); every one
                 // of them must reach Dart, not only the first.
                 val triggeringGeoFences = geofencingEvent.triggeringGeofences.orEmpty()
+                val location = geofencingEvent.triggeringLocation?.let {
+                    LocationMessage(
+                        latitude = it.latitude,
+                        longitude = it.longitude,
+                        timestampMs = it.time,
+                        accuracyMeters = if (it.hasAccuracy()) it.accuracy.toDouble() else null
+                    )
+                }
 
                 deliverableZoneIds(
                     triggeringGeoFences.map { it.requestId }.distinct(),
@@ -306,7 +315,8 @@ class GeofenceForegroundService : Service() {
                             .setInputData(buildTaskInputData(
                                 zoneID,
                                 isInDebugMode,
-                                geofenceTransition.toString()
+                                geofenceTransition.toString(),
+                                location
                             ))
                             .build()
 
@@ -533,7 +543,8 @@ class GeofenceForegroundService : Service() {
     private fun buildTaskInputData(
         zoneID: String,
         isInDebugMode: Boolean,
-        payload: String?
+        payload: String?,
+        location: LocationMessage?
     ): Data {
         return Data.Builder()
             .putString(ZONE_ID, zoneID)
@@ -543,6 +554,7 @@ class GeofenceForegroundService : Service() {
                     putString(PAYLOAD_KEY, payload)
                 }
             }
+            .putTriggerLocation(location)
             .build()
     }
 }

@@ -18,9 +18,7 @@ import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.models.NotificationIconData
 import com.f2fk.geofence_foreground_service.models.Zone
 import com.f2fk.geofence_foreground_service.utils.PreviousZone
-import com.f2fk.geofence_foreground_service.utils.SerialQueue
 import com.f2fk.geofence_foreground_service.utils.SharedPreferenceHelper
-import com.f2fk.geofence_foreground_service.utils.RestoreMarker
 import com.f2fk.geofence_foreground_service.utils.ZoneBatch
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
 import com.f2fk.geofence_foreground_service.utils.toNotificationIconData
@@ -43,14 +41,10 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
     companion object {
         const val geofenceRegisterFailure: Int = 525601
         const val geofenceRemoveFailure: Int = 525602
-
-        // Shared by every engine in the process. Without it an add or a remove can land in the
-        // middle of a batch, and the batch's rollback then undoes a call that reported success.
-        private val zoneChanges = SerialQueue()
     }
 
     private fun changeZones(callback: (Result<Boolean>) -> Unit, change: ((Result<Boolean>) -> Unit) -> Unit) {
-        zoneChanges.run { done ->
+        GeofenceCalls.zoneChanges.run { done ->
             val answer = { result: Result<Boolean> ->
                 callback(result)
                 done()
@@ -111,10 +105,7 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
         context = flutterPluginBinding.applicationContext
         // A reboot or an app update whose broadcast never reached GeofenceBootReceiver.
         try {
-            if (RestoreMarker.claim(context, restoreIfUnknown = false)) {
-                Log.i("GeofenceService", "Restoring zones missed after a reboot or an update")
-                GeofenceRestorer.restore(context) {}
-            }
+            GeofenceRestorer.restoreIfMissed(context)
         } catch (e: Exception) {
             Log.e("GeofenceService", "Could not check for missed restores", e)
         }

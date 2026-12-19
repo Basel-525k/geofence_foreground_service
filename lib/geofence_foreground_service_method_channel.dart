@@ -9,6 +9,7 @@ import 'package:geofence_foreground_service/models/zone.dart';
 import 'constants/location_update_mode.dart';
 import 'geofence_foreground_service_platform_interface.dart';
 import 'models/background_task_handlers.dart';
+import 'models/geofence_event.dart';
 import 'models/notification_icon_data.dart';
 import 'src/message_mapping.dart';
 import 'src/messages.g.dart';
@@ -77,13 +78,16 @@ class MethodChannelGeofenceForegroundService
   @override
   void handleTrigger({
     required BackgroundTriggerHandler backgroundTriggerHandler,
-  }) {
+  }) => handleEvents(
+    onEvent: (event) => backgroundTriggerHandler(event.zoneId, event.type),
+  );
+
+  @override
+  void handleEvents({required GeofenceEventHandler onEvent}) {
     WidgetsFlutterBinding.ensureInitialized();
     DartPluginRegistrant.ensureInitialized();
 
-    GeofenceBackgroundFlutterApi.setUp(
-      _TriggerReceiver(backgroundTriggerHandler),
-    );
+    GeofenceBackgroundFlutterApi.setUp(_TriggerReceiver(onEvent));
 
     // Not awaited, as before: the native side starts the trigger when it gets this call.
     unawaited(_backgroundHostApi.backgroundChannelInitialized());
@@ -133,17 +137,24 @@ class MethodChannelGeofenceForegroundService
 class _TriggerReceiver implements GeofenceBackgroundFlutterApi {
   _TriggerReceiver(this._handler);
 
-  final BackgroundTriggerHandler _handler;
+  final GeofenceEventHandler _handler;
 
   @override
-  Future<bool> onTrigger(String zoneId, String? eventType) async {
+  Future<bool> onTrigger(
+    String zoneId,
+    String? eventType,
+    LocationMessage? location,
+  ) async {
     if (eventType == null) {
       log('Ignoring a trigger without an event type', name: 'handleTrigger');
       return false;
     }
     return _handler(
-      zoneId,
-      GeofenceEventType.findById(int.tryParse(eventType)),
+      GeofenceEvent(
+        zoneId: zoneId,
+        type: GeofenceEventType.findById(int.tryParse(eventType)),
+        location: location == null ? null : locationFromMessage(location),
+      ),
     );
   }
 }

@@ -56,12 +56,25 @@ class GeofenceForegroundService {
     );
   }
 
+  /// Registers the handler for geofence transitions. Call it from the
+  /// `callbackDispatcher` given to [startGeofencingService].
+  ///
+  /// Use [handleEvents] instead to also get the location of the transition.
+  /// Call only one of the two: the last call wins.
   void handleTrigger({
     required BackgroundTriggerHandler backgroundTriggerHandler,
   }) {
     GeofenceForegroundServicePlatform.instance.handleTrigger(
       backgroundTriggerHandler: backgroundTriggerHandler,
     );
+  }
+
+  /// Like [handleTrigger], with the location the transition was detected at.
+  ///
+  /// Events are handled one at a time, in order. The handler can add and remove
+  /// zones, also when the app was terminated.
+  void handleEvents({required GeofenceEventHandler onEvent}) {
+    GeofenceForegroundServicePlatform.instance.handleEvents(onEvent: onEvent);
   }
 
   /// Stops the geofencing service

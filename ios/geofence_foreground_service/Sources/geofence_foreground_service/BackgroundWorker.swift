@@ -31,6 +31,7 @@ protocol BackgroundSession: AnyObject {
     func sendTrigger(
         zoneId: String,
         eventType: String,
+        location: LocationMessage?,
         completion: @escaping (Result<Bool, PigeonError>) -> Void
     )
     func shutDown()
@@ -77,6 +78,12 @@ final class FlutterBackgroundSession: BackgroundSession {
         )
         registrantCallback?(engine)
 
+        // Lets the handler add and remove zones without the app registering its plugins for
+        // background engines. With a registrant callback this sets the same instance again.
+        GeofenceHostApiSetup.setUp(
+            binaryMessenger: engine.binaryMessenger,
+            api: GeofenceForegroundServicePlugin.shared
+        )
         GeofenceBackgroundHostApiSetup.setUp(
             binaryMessenger: engine.binaryMessenger,
             api: ReadyReceiver(onReady: onReady)
@@ -87,14 +94,21 @@ final class FlutterBackgroundSession: BackgroundSession {
     func sendTrigger(
         zoneId: String,
         eventType: String,
+        location: LocationMessage?,
         completion: @escaping (Result<Bool, PigeonError>) -> Void
     ) {
-        dart?.onTrigger(zoneId: zoneId, eventType: eventType, completion: completion)
+        dart?.onTrigger(
+            zoneId: zoneId,
+            eventType: eventType,
+            location: location,
+            completion: completion
+        )
     }
 
     func shutDown() {
         if let engine = engine {
             GeofenceBackgroundHostApiSetup.setUp(binaryMessenger: engine.binaryMessenger, api: nil)
+            GeofenceHostApiSetup.setUp(binaryMessenger: engine.binaryMessenger, api: nil)
         }
         dart = nil
         engine?.destroyContext()
@@ -111,14 +125,17 @@ class BackgroundWorker {
     let flutterPluginRegistrantCallback: FlutterPluginRegistrantCallback?
     private let zoneID: String
     private let triggerType: Int
+    private let location: LocationMessage?
 
     init(
         zoneID: String,
         triggerType: Int,
+        location: LocationMessage? = nil,
         flutterPluginRegistrantCallback: FlutterPluginRegistrantCallback?
     ) {
         self.zoneID = zoneID
         self.triggerType = triggerType
+        self.location = location
         self.flutterPluginRegistrantCallback = flutterPluginRegistrantCallback
     }
 
@@ -178,7 +195,11 @@ class BackgroundWorker {
         }
 
         session.start { [weak session] in
-            session?.sendTrigger(zoneId: self.zoneID, eventType: "\(self.triggerType)") { reply in
+            session?.sendTrigger(
+                zoneId: self.zoneID,
+                eventType: "\(self.triggerType)",
+                location: self.location
+            ) { reply in
                 // An error means Dart had no handler, or the handler threw.
                 if case .success(true) = reply {
                     taskCompletion.finish(.newData)
