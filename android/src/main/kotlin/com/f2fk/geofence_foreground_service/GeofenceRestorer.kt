@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
 import com.f2fk.geofence_foreground_service.models.Zone
@@ -68,7 +69,9 @@ object GeofenceRestorer {
         }
     }
 
-    private fun restore(context: Context, onComplete: () -> Unit) {
+    /** Restores now, without claiming it. Public only for the example app's device tests. */
+    @VisibleForTesting
+    fun restore(context: Context, onComplete: () -> Unit) {
         val appContext = context.applicationContext
         val finished = AtomicBoolean(false)
         val finish = {
