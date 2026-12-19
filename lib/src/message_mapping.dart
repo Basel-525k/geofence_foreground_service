@@ -31,6 +31,7 @@ ZoneMessage zoneToMessage(Zone zone) {
     dwellLoiteringDelayMs: json[JsonKeys.dwellLoiteringDelay] as int?,
     polygonMarginMeters: json[JsonKeys.polygonMarginMeters] as double,
     initialTrigger: json[JsonKeys.initialTrigger] as int,
+    repeatInitialTrigger: json[JsonKeys.repeatInitialTrigger] as bool,
   );
 }
 

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geofence_foreground_service/constants/geofence_event_type.dart';
 import 'package:geofence_foreground_service/models/zone.dart';
+import 'package:geofence_foreground_service/src/message_mapping.dart';
 import 'package:latlng/latlng.dart';
 
 void main() {
@@ -64,6 +65,20 @@ void main() {
         GeofenceEventType.exit,
       ]);
       expect(restored.initialTrigger, GeofenceEventType.enter);
+    });
+
+    test('repeatInitialTrigger is off by default and round-trips', () {
+      final zone = Zone(
+        id: 'a',
+        radius: 100,
+        coordinates: [LatLng.degree(1, 2)],
+        repeatInitialTrigger: true,
+      );
+      expect(Zone.fromJson(zone.toJson()).repeatInitialTrigger, isTrue);
+      expect(zoneToMessage(zone).repeatInitialTrigger, isTrue);
+
+      final old = zone.toJson()..remove('fence_repeat_initial_trigger');
+      expect(Zone.fromJson(old).repeatInitialTrigger, isFalse);
     });
 
     test('a single initialTrigger keeps its wire value', () {

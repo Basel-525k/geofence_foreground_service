@@ -22,6 +22,7 @@ fun ZoneMessage.toZone(): Zone = Zone(
     dwellLoiteringDelayMs?.toInt(),
     initialTrigger.toInt(),
     polygonMarginMeters,
+    repeatInitialTrigger,
 )
 
 fun NotificationIconMessage.toNotificationIconData() =

@@ -176,6 +176,7 @@ class ZoneMessage {
     this.dwellLoiteringDelayMs,
     required this.polygonMarginMeters,
     required this.initialTrigger,
+    this.repeatInitialTrigger = false,
   });
 
   String id;
@@ -198,6 +199,10 @@ class ZoneMessage {
   /// Bitmask of the initial triggers (1 = enter, 2 = exit, 4 = dwell).
   int initialTrigger;
 
+  /// Report the initial state again if the zone is monitored already. iOS
+  /// always does.
+  bool repeatInitialTrigger;
+
   List<Object?> _toList() {
     return <Object?>[
       id,
@@ -209,6 +214,7 @@ class ZoneMessage {
       dwellLoiteringDelayMs,
       polygonMarginMeters,
       initialTrigger,
+      repeatInitialTrigger,
     ];
   }
 
@@ -228,6 +234,7 @@ class ZoneMessage {
       dwellLoiteringDelayMs: result[6] as int?,
       polygonMarginMeters: result[7]! as double,
       initialTrigger: result[8]! as int,
+      repeatInitialTrigger: result[9]! as bool,
     );
   }
 
@@ -251,7 +258,8 @@ class ZoneMessage {
         _deepEquals(expirationDurationMs, other.expirationDurationMs) &&
         _deepEquals(dwellLoiteringDelayMs, other.dwellLoiteringDelayMs) &&
         _deepEquals(polygonMarginMeters, other.polygonMarginMeters) &&
-        _deepEquals(initialTrigger, other.initialTrigger);
+        _deepEquals(initialTrigger, other.initialTrigger) &&
+        _deepEquals(repeatInitialTrigger, other.repeatInitialTrigger);
   }
 
   @override
@@ -260,7 +268,7 @@ class ZoneMessage {
 
   @override
   String toString() {
-    return 'ZoneMessage(id: $id, radius: $radius, coordinates: $coordinates, notificationResponsivenessMs: $notificationResponsivenessMs, triggers: $triggers, expirationDurationMs: $expirationDurationMs, dwellLoiteringDelayMs: $dwellLoiteringDelayMs, polygonMarginMeters: $polygonMarginMeters, initialTrigger: $initialTrigger)';
+    return 'ZoneMessage(id: $id, radius: $radius, coordinates: $coordinates, notificationResponsivenessMs: $notificationResponsivenessMs, triggers: $triggers, expirationDurationMs: $expirationDurationMs, dwellLoiteringDelayMs: $dwellLoiteringDelayMs, polygonMarginMeters: $polygonMarginMeters, initialTrigger: $initialTrigger, repeatInitialTrigger: $repeatInitialTrigger)';
   }
 }
 

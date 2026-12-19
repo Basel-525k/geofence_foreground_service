@@ -79,6 +79,10 @@ class GeofenceForegroundService {
 
   /// Stops the geofencing service
   ///
+  /// Can be called from the background handler. On Android the service, and its
+  /// notification, stay until the handlers that are running or queued have
+  /// finished, for up to 3.5 minutes. The future does not wait for that.
+  ///
   /// Parameters: None.
   /// Returns: A `Future<bool>` that resolves to true if the service was stopped successfully; otherwise, false.
   Future<bool> stopGeofencingService() {

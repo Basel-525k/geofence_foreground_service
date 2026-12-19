@@ -8,7 +8,8 @@
 // nothing, so opening the app does not redo the setup.
 //
 // When "keep" is entered, the handler replaces it with "next", 2 km south: a
-// zone that was added while the app was not running.
+// zone that was added while the app was not running. When "next" is entered, the
+// handler stops the service and then works for another 3 seconds.
 
 import 'dart:io';
 
@@ -45,6 +46,11 @@ void callbackDispatcher() {
         );
         // ignore: avoid_print
         print('SCENARIO_SLID removed=$removed added=$added');
+      } else if (event.zoneId == 'next' && event.type.isEnter) {
+        await service.stopGeofencingService();
+        await Future<void>.delayed(const Duration(seconds: 3));
+        // ignore: avoid_print
+        print('SCENARIO_FINISHED');
       }
       return true;
     },

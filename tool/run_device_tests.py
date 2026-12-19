@@ -13,8 +13,8 @@ The emulator or simulator must already be booted. Extra arguments go to
 location, so locationUpdateMode balanced and off are tested there too.
 
 `scenarios` instead runs integration_test/restart_scenario.dart, a release
-build on Android, through what ends the app: the process being killed, a
-reboot, an app update and a revoked permission on Android, and the app being
+build on Android, through what ends the app: the process being killed,
+swiping the app away, a reboot, an app update and a revoked permission on Android, and the app being
 terminated on iOS:
   python3 -I tool/run_device_tests.py scenarios android emulator-5554
   python3 -I tool/run_device_tests.py scenarios ios <simulator udid>
@@ -364,11 +364,17 @@ class AndroidScenarios(Scenarios):
                    f'(pid {before or "none"} -> {after or "none"})')
 
     def killed(self):
+        self.without_error_dialogs(self.killed_twice)
+
+    def swiped(self):
+        self.without_error_dialogs(self.swiped_away)
+
+    def without_error_dialogs(self, scenario):
         # A crash dialog keeps the crashed process around until somebody closes it.
         old = self.device.adb('shell', 'settings', 'get', 'global', 'hide_error_dialogs').strip()
         self.device.adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
         try:
-            self.killed_twice()
+            scenario()
         finally:
             restore = ['delete', 'global', 'hide_error_dialogs'] if old == 'null' else [
                 'put', 'global', 'hide_error_dialogs', old]
@@ -390,6 +396,45 @@ class AndroidScenarios(Scenarios):
         self.device.move(*NEXT)
         self.check('process killed: a zone added while the app was not running triggers',
                    self.wait_for(self.log, 'SCENARIO_EVENT next:enter', 240))
+
+    def swiped_away(self):
+        name = 'swiped away'
+        if not self.fresh_install():
+            return self.check(f'{name}: setup', False)
+        stacks = self.device.adb('shell', 'am', 'stack', 'list')
+        task = re.search(r'taskId=(\d+): ' + re.escape(ANDROID_PACKAGE), stacks)
+        if not task:
+            return self.check(f'{name}: the app is among the recent ones', False)
+        self.device.adb('shell', 'am', 'stack', 'remove', task[1])
+        gone = False
+        for _ in range(15):  # takes up to 10 seconds
+            time.sleep(2)
+            gone = ANDROID_PACKAGE not in self.device.adb('shell', 'am', 'stack', 'list')
+            if gone:
+                break
+        self.check(f'{name}: the app is gone from the recent ones', gone)
+        if self.device.is_emulator:
+            self.open_maps()
+            # Phones end a swiped app as soon as its foreground service stops. An emulator keeps
+            # it, so this does what they do.
+            foreground = f'dumpsys activity services {ANDROID_PACKAGE} | grep -q isForeground=true'
+            subprocess.Popen([ADB, '-s', self.device.serial, 'shell',
+                              f'while {foreground}; do sleep 0.1; done; '
+                              f'am crash {ANDROID_PACKAGE}'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.check(f'{name}: zones still trigger the handler', self.enters('keep'))
+        self.wait_for(self.log, 'SCENARIO_SLID', 60)
+        self.device.move(*NEXT)
+        self.check(f'{name}: a zone added after that triggers',
+                   self.wait_for(self.log, 'SCENARIO_EVENT next:enter', 240))
+        finished = self.wait_for(self.log, 'SCENARIO_FINISHED', 60)
+        runs = self.log().count('SCENARIO_EVENT next:enter')
+        self.check(f'{name}: a handler that stops the service finishes, without starting over',
+                   finished and runs == 1, f'(finished: {finished}, runs: {runs})')
+        time.sleep(5)
+        services = self.device.adb('shell', 'dumpsys', 'activity', 'services', ANDROID_PACKAGE)
+        self.check(f'{name}: the service stops after that',
+                   'isForeground=true' not in services)
 
     def updated_and_opened(self):
         name = 'app opened right after its update'
@@ -463,7 +508,7 @@ class AndroidScenarios(Scenarios):
                    'GeofenceForegroundService' not in services)
 
     def run(self, only=()):
-        for name in ['killed', 'updated', 'updated_and_opened', 'rebooted', 'revoked']:
+        for name in ['killed', 'swiped', 'updated', 'updated_and_opened', 'rebooted', 'revoked']:
             if not only or name in only:
                 getattr(self, name)()
         self.device.adb('uninstall', ANDROID_PACKAGE, check=False)
@@ -515,8 +560,8 @@ class IOSScenarios(Scenarios):
 
 
 def scenarios(platform, device, only=()):
-    """`only` names Android scenarios to run: killed, updated, updated_and_opened,
-    rebooted, revoked. Default all."""
+    """`only` names Android scenarios to run: killed, swiped, updated,
+    updated_and_opened, rebooted, revoked. Default all."""
     app = build_scenario_app(platform)
     runner = AndroidScenarios(device, app) if platform == 'android' else IOSScenarios(device, app)
     try:

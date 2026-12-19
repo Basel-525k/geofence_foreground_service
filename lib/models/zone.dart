@@ -96,6 +96,17 @@ class Zone {
   /// to [GeofenceEventType.enter].
   final List<GeofenceEventType> initialTriggers;
 
+  /// Whether adding this zone reports its initial state again if a zone with
+  /// the same [id] is already monitored.
+  ///
+  /// By default Android stays silent then, even if the device is inside. Set
+  /// this to learn the current state, for example when the app was restarted
+  /// and cannot tell whether its zones are still registered. [initialTriggers]
+  /// decides which states are reported, as for a new zone.
+  ///
+  /// Only changes anything on Android. iOS always reports the initial state.
+  final bool repeatInitialTrigger;
+
   Zone({
     required this.id,
     required this.radius,
@@ -111,6 +122,7 @@ class Zone {
     this.polygonMarginMeters = 0,
     GeofenceEventType initialTrigger = GeofenceEventType.enter,
     List<GeofenceEventType>? initialTriggers,
+    this.repeatInitialTrigger = false,
   }) : initialTriggers = List.unmodifiable(
          initialTriggers == null || initialTriggers.isEmpty
              ? [initialTrigger]
@@ -140,6 +152,7 @@ class Zone {
     initialTriggers: _initialTriggersFromBitmask(
       (json[JsonKeys.initialTrigger] as num?)?.toInt(),
     ),
+    repeatInitialTrigger: json[JsonKeys.repeatInitialTrigger] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
@@ -161,6 +174,7 @@ class Zone {
     // A bitmask in the same key the single value used, so a native side
     // that only understands one trigger keeps working.
     JsonKeys.initialTrigger: _initialTriggerMask(initialTriggers),
+    JsonKeys.repeatInitialTrigger: repeatInitialTrigger,
   };
 }
 

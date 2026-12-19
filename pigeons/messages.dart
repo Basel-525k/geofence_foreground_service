@@ -53,6 +53,7 @@ class ZoneMessage {
     this.dwellLoiteringDelayMs,
     required this.polygonMarginMeters,
     required this.initialTrigger,
+    this.repeatInitialTrigger = false,
   });
 
   String id;
@@ -68,6 +69,10 @@ class ZoneMessage {
 
   /// Bitmask of the initial triggers (1 = enter, 2 = exit, 4 = dwell).
   int initialTrigger;
+
+  /// Report the initial state again if the zone is monitored already. iOS
+  /// always does.
+  bool repeatInitialTrigger;
 }
 
 /// Mirrors `LocationUpdateMode`.

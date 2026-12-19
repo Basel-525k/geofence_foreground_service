@@ -109,6 +109,10 @@ Future<void> _actInBackground(
     await report('$zoneId:removed=$removed,added=$added');
   } else if (zoneId == 'nest-outer' && type.isEnter) {
     await service.addGeofenceZone(zone: _zone('nest-inner'));
+  } else if (zoneId.startsWith('stop-')) {
+    if (zoneId == 'stop-first') await service.stopGeofencingService();
+    await Future<void>.delayed(_serialWork);
+    await report('$zoneId:done');
   } else if (zoneId.startsWith('serial-')) {
     await Future<void>.delayed(_serialWork);
     await report('$zoneId:done');
@@ -231,6 +235,7 @@ Zone _zone(
   Duration? expirationDuration,
   Duration? dwellLoiteringDelay,
   int? notificationResponsivenessMs,
+  bool repeatInitialTrigger = false,
 }) => Zone(
   id: id,
   radius: radius,
@@ -240,6 +245,7 @@ Zone _zone(
   expirationDuration: expirationDuration,
   dwellLoiteringDelay: dwellLoiteringDelay,
   notificationResponsivenessMs: notificationResponsivenessMs,
+  repeatInitialTrigger: repeatInitialTrigger,
 );
 
 void _deviceTest(
@@ -555,6 +561,49 @@ void main() {
     await _expectEvent('swap:enter');
   });
 
+  _deviceTest('repeatInitialTrigger reports enter again', () async {
+    expect(
+      await _service.addGeofenceZones(
+        zones: [_zone('again-1'), _zone('again-2'), _zone('again-3')],
+      ),
+      isTrue,
+    );
+    await _moveTo(_inside);
+    for (final id in ['again-1', 'again-2', 'again-3']) {
+      await _expectEvent('$id:enter');
+    }
+
+    if (Platform.isAndroid) {
+      expect(await _service.addGeofenceZone(zone: _zone('again-1')), isTrue);
+      await Future<void>.delayed(_quietPeriod);
+      expect(_count('again-1:enter'), 1);
+    }
+    _received.clear();
+    expect(
+      await _service.addGeofenceZone(
+        zone: _zone('again-1', repeatInitialTrigger: true),
+      ),
+      isTrue,
+    );
+    await _expectEvent('again-1:enter');
+    expect(
+      await _service.addGeofenceZones(
+        zones: [
+          _zone('again-2', repeatInitialTrigger: true),
+          _zone('again-new', repeatInitialTrigger: true),
+        ],
+      ),
+      isTrue,
+    );
+    await _expectEvent('again-2:enter');
+    await _expectEvent('again-new:enter');
+    await _expectNoEventFor('again-3');
+    expect(_received.where((e) => e.endsWith(':exit')), isEmpty);
+    for (final id in ['again-1', 'again-2', 'again-new']) {
+      expect(_count('$id:enter'), 1);
+    }
+  });
+
   _deviceTest(
     'removing a zone stops its events, and an unknown id is fine',
     () async {
@@ -799,6 +848,37 @@ void main() {
       await _expectEvent('nest-inner:enter');
     },
   );
+
+  _deviceTest('stopping the service lets the handlers finish', () async {
+    const title = 'Geofence device tests';
+    expect(
+      await _service.addGeofenceZones(
+        zones: [_zone('stop-first'), _zone('stop-second')],
+      ),
+      isTrue,
+    );
+    await _moveTo(_inside);
+    await _expectEvent('stop-first:enter');
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(await _service.isForegroundServiceRunning(), isFalse);
+    await _host('notification_shown', [title]);
+    await _expectEvent('stop-first:done');
+    await _expectEvent('stop-second:done');
+    await _host('notification_gone', [title]);
+
+    // Starting it again while it waits keeps it.
+    expect(await _start(), isTrue);
+    await _service.removeAllGeoFences();
+    _received.clear();
+    expect(await _service.addGeofenceZone(zone: _zone('stop-first')), isTrue);
+    await _expectEvent('stop-first:enter');
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(await _start(), isTrue);
+    await _expectEvent('stop-first:done');
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(await _service.isForegroundServiceRunning(), isTrue);
+    await _host('notification_shown', [title]);
+  }, onlyOn: Platform.isAndroid);
 
   _deviceTest('handlers run one at a time', () async {
     const ids = ['serial-a', 'serial-b', 'serial-c'];

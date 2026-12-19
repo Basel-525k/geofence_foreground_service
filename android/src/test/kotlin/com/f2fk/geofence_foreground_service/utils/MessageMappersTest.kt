@@ -29,6 +29,7 @@ class MessageMappersTest {
             dwellLoiteringDelayMs = 30_000,
             polygonMarginMeters = 12.5,
             initialTrigger = 3,
+            repeatInitialTrigger = true,
         )
         val fromChannel = Zone.fromJson(
             mapOf(
@@ -54,6 +55,9 @@ class MessageMappersTest {
         assertEquals(60_000L, zone.expirationDuration)
         assertEquals(30_000, zone.dwellLoiteringDelay)
         assertEquals(3, zone.initialTrigger)
+        assertEquals(true, zone.repeatInitialTrigger)
+        // Stored without it: a restore must not repeat anything.
+        assertEquals(false, ZoneCodec.decode(ZoneCodec.encode(zone)).repeatInitialTrigger)
     }
 
     @Test
@@ -65,6 +69,7 @@ class MessageMappersTest {
             triggers = listOf(1, 2, 4),
             polygonMarginMeters = 0.0,
             initialTrigger = 1,
+            repeatInitialTrigger = false,
         )
         val fromChannel = Zone.fromJson(
             mapOf(
@@ -94,6 +99,7 @@ class MessageMappersTest {
             triggers = listOf(-1),
             polygonMarginMeters = 0.0,
             initialTrigger = -1,
+            repeatInitialTrigger = false,
         )
         val fromChannel = Zone.fromJson(
             mapOf(

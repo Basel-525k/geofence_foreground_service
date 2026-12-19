@@ -13,6 +13,7 @@ import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
@@ -20,14 +21,18 @@ import android.content.pm.ServiceInfo
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.f2fk.geofence_foreground_service.BackgroundWorker.Companion.IS_IN_DEBUG_MODE_KEY
 import com.f2fk.geofence_foreground_service.BackgroundWorker.Companion.PAYLOAD_KEY
 import com.f2fk.geofence_foreground_service.BackgroundWorker.Companion.ZONE_ID
 import com.f2fk.geofence_foreground_service.enums.GeofenceServiceAction
+import com.f2fk.geofence_foreground_service.utils.HandlerWork
 import com.f2fk.geofence_foreground_service.utils.extraNameGen
 import com.f2fk.geofence_foreground_service.utils.ZoneCodec
 import com.f2fk.geofence_foreground_service.utils.TriggerFilter
@@ -47,6 +52,16 @@ import java.util.concurrent.TimeUnit
 private fun Context.workManager() = WorkManager.getInstance(this)
 
 class GeofenceForegroundService : Service() {
+    companion object {
+        // Enough for one handler that uses all of its time. Those still queued after that run
+        // without the service.
+        private const val STOP_TIMEOUT_MS = BackgroundWorker.DART_RESPONSE_TIMEOUT_MS + 30_000L
+
+        /** The app stopped the service, which only still runs for the handlers to finish. */
+        var isStopping = false
+            private set
+    }
+
     private lateinit var fusedLocationProviderClient: FusedLocationProviderClient
     // Null when the app asked for no location updates (LocationUpdateMode.off).
     private var locationRequest: LocationRequest? = null
@@ -59,6 +74,17 @@ class GeofenceForegroundService : Service() {
     // PendingIntent), so every start must reach startForeground() within a few seconds or the
     // system throws ForegroundServiceDidNotStartInTimeException.
     private var isForegroundStarted: Boolean = false
+
+    private var latestStartId: Int = 0
+    private val stopHandler = Handler(Looper.getMainLooper())
+    private val stopTimeout = Runnable {
+        Log.w("GeofenceService", "Stopping although handlers are still running")
+        finishStopping()
+    }
+    private var handlerWork: LiveData<List<WorkInfo>>? = null
+    private val handlerWorkObserver = Observer<List<WorkInfo>> { work ->
+        if (!HandlerWork.isUnderway(work.map { it.state to it.runAttemptCount })) finishStopping()
+    }
 
     private val permissionChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -123,6 +149,7 @@ class GeofenceForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (!hasBackgroundLocationPermission()) {
             ensureForegroundStarted()
             handleBackgroundPermissionLost("onStartCommand")
@@ -161,6 +188,7 @@ class GeofenceForegroundService : Service() {
 
         when (geofenceAction) {
             GeofenceServiceAction.SETUP -> {
+                cancelStopping()
                 // Extract notification and service configuration details from the intent
                 val appIcon: Int = actualIntent.getIntExtra(
                     applicationContext.extraNameGen(Constants.appIcon), 0
@@ -220,20 +248,58 @@ class GeofenceForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (isStopping) {
+                    stopAfterHandlers()
+                    return START_NOT_STICKY
+                }
             }
 
             GeofenceServiceAction.STOP -> {
                 // Stop the foreground service and clean up resources
                 Log.d("GeofenceService", "STOP action received")
                 SharedPreferenceHelper.setServiceActive(applicationContext, false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                if (isForegroundStarted) {
+                    unsubscribeToLocationUpdates()
+                    if (!isStopping) stopHandler.postDelayed(stopTimeout, STOP_TIMEOUT_MS)
+                    isStopping = true
+                    stopAfterHandlers()
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
         }
 
         // Return START_STICKY to ensure the service is restarted if killed by the system
         return START_STICKY
+    }
+
+    /**
+     * Stops once no handler is running or about to run. If the user swiped the app away, some
+     * phones end it the moment this service stops: a handler would be cut off, and run again only
+     * when WorkManager gets to start the app, minutes later.
+     */
+    private fun stopAfterHandlers() {
+        handlerWork?.removeObserver(handlerWorkObserver)
+        handlerWork = workManager().getWorkInfosForUniqueWorkLiveData(Constants.bgTaskUniqueName)
+            .also { it.observeForever(handlerWorkObserver) }
+    }
+
+    private fun finishStopping() {
+        handlerWork?.removeObserver(handlerWorkObserver)
+        handlerWork = null
+        // False if another start is on its way, which then decides what happens.
+        if (!stopSelfResult(latestStartId)) return
+        stopHandler.removeCallbacks(stopTimeout)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun cancelStopping() {
+        isStopping = false
+        stopHandler.removeCallbacks(stopTimeout)
+        handlerWork?.removeObserver(handlerWorkObserver)
+        handlerWork = null
     }
 
     /** The zones whose event should reach Dart. Expired zones found here are removed. */
@@ -334,6 +400,7 @@ class GeofenceForegroundService : Service() {
 
     override fun onDestroy() {
         Log.d("GeofenceService", "Cleaning up Geofence service...")
+        cancelStopping()
         unsubscribeToLocationUpdates()
         stopForeground(STOP_FOREGROUND_REMOVE)
 

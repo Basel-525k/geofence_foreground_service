@@ -37,7 +37,7 @@ class BackgroundWorker(
         // Upper bound for the Dart handler to answer. Without it a handler that never
         // completes (or a callback that never calls `handleTrigger`) would keep the worker,
         // and its engine, alive until WorkManager's own 10 minute limit.
-        private const val DART_RESPONSE_TIMEOUT_MS = 3 * 60 * 1000L
+        const val DART_RESPONSE_TIMEOUT_MS = 3 * 60 * 1000L
 
         private val flutterLoader = FlutterLoader()
     }

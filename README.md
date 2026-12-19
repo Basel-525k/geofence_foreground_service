@@ -231,6 +231,10 @@ Exactly one event arrives per zone: `enter` if the device is inside, `exit` if i
 It is delivered through the same `handleTrigger` callback as any other transition. `initialTrigger`
 (single value) keeps working and is equivalent to a one element `initialTriggers`.
 
+Android reports this only for a zone it does not monitor yet. If you add a zone again with the same id,
+it stays silent, even if the device is inside. Pass `repeatInitialTrigger: true` to get the event then
+too. iOS always reports it.
+
 ## Reducing battery use (Android)
 
 While the foreground service runs it keeps one location request open. Geofence transitions are
@@ -281,6 +285,11 @@ await plugin.stopGeofencingService();
 
 `removeGeofenceZone` also returns `true` for an id that is not being monitored.
 
+`stopGeofencingService` can be called from the background handler. On Android the notification stays
+until the handlers that are running or queued have finished (3.5 minutes at most), so that the system
+does not end the app halfway. A handler that returned `false` and waits to be tried again is not
+waited for.
+
 **Stopping the service does not remove the zones.** They stay registered and can still trigger
 `backgroundTriggerHandler`, and on Android such an event can bring the foreground notification
 back. To stop geofencing completely, call `removeAllGeoFences` as well.
@@ -293,6 +302,7 @@ back. To stop geofencing completely, call `removeAllGeoFences` as well.
 | Dwell event (`dwellLoiteringDelay`)                  | ✅      | ❌ ignored              |
 | `triggers`                                           | ✅      | enter and exit only; a zone with only `dwell` is rejected |
 | `initialTrigger` / `initialTriggers`                 | ✅      | ✅ (enter / exit)       |
+| `repeatInitialTrigger`                               | ✅      | always on               |
 | `locationUpdateMode`                                 | ✅      | ✅                      |
 | `expirationDuration`                                 | ✅      | ❌ ignored              |
 | `notificationResponsivenessMs`                       | ✅      | ❌ ignored              |

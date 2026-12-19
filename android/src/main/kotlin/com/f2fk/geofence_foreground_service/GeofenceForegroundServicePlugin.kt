@@ -126,7 +126,9 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
         }
 
     override fun isForegroundServiceRunning(): Boolean = orInvalidArguments("isForegroundServiceRunning") {
-        context.isServiceRunning(GeofenceForegroundService::class.java)
+        // One that is only waiting for handlers is stopped as far as the app is concerned. It
+        // has to call start again to keep it.
+        context.isServiceRunning(GeofenceForegroundService::class.java) && !GeofenceForegroundService.isStopping
     }
 
     override fun addGeofence(zone: ZoneMessage, callback: (Result<Boolean>) -> Unit) {
@@ -136,7 +138,10 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
             callback(Result.failure(e))
             return
         }
-        changeZones(callback) { registerZone(mapped, it) }
+        changeZones(callback) {
+            // As a batch, so that the zone it replaces is put back if this fails.
+            if (mapped.repeatInitialTrigger) registerZones(listOf(mapped), it) else registerZone(mapped, it)
+        }
     }
 
     override fun addGeoFences(zones: List<ZoneMessage>, callback: (Result<Boolean>) -> Unit) {
@@ -266,7 +271,13 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
         }
     }
 
-    private class RegistrationError(val code: String, val message: String?, val details: Any?)
+    private class RegistrationError(
+        val code: String,
+        val message: String?,
+        val details: Any?,
+        /** The zone that was monitored under this id is gone. */
+        val replacedIsGone: Boolean = false
+    )
 
     private val batchBackend = object : ZoneBatch.Backend<RegistrationError> {
         override fun previous(zoneId: String) = PreviousZone(
@@ -275,14 +286,46 @@ class GeofenceForegroundServicePlugin : FlutterPlugin, GeofenceHostApi, Activity
             registeredAtMs = SharedPreferenceHelper.getZoneRegisteredAt(context, zoneId)
         )
 
-        override fun mayHaveRegistered(error: RegistrationError) = error.code == GeofenceCalls.ERROR_TIMEOUT
+        override fun mayHaveRegistered(error: RegistrationError) = error.code == GeofenceCalls.ERROR_TIMEOUT || error.replacedIsGone
 
         override fun validate(zone: Zone) = GeofenceRegistrar.validate(context, zone)
             ?.let { RegistrationError(it.code, it.message, it.details) }
 
         override fun register(zone: Zone, result: (RegistrationError?) -> Unit) {
+            if (zone.repeatInitialTrigger) {
+                removeAndRegister(zone, result)
+                return
+            }
             GeofenceRegistrar.register(context, zone) { success, code, message, details ->
                 result(if (success) null else RegistrationError(code, message, details))
+            }
+        }
+
+        /**
+         * Play services keeps what it knows of a geofence that is added again: it stays silent
+         * about the device being inside. Only one that it does not have gets its initial trigger.
+         */
+        private fun removeAndRegister(zone: Zone, result: (RegistrationError?) -> Unit) {
+            GeofenceCalls.run(
+                GeofenceCalls.REMOVE,
+                listOf(zone.zoneId),
+                start = { geofencingClient().removeGeofences(listOf(zone.zoneId)) },
+                // Still recorded, so that a restore brings it back if the app is killed here.
+                commit = {}
+            ) { e ->
+                if (e != null) {
+                    result(RegistrationError(removeErrorCode(e), e.message, e.stackTraceToString()))
+                    return@run
+                }
+                GeofenceRegistrar.register(context, zone) { success, code, message, details ->
+                    if (success) {
+                        result(null)
+                    } else {
+                        // After a timeout it may still be registered.
+                        if (code != GeofenceCalls.ERROR_TIMEOUT) forgetZones(listOf(zone.zoneId))
+                        result(RegistrationError(code, message, details, replacedIsGone = true))
+                    }
+                }
             }
         }
 

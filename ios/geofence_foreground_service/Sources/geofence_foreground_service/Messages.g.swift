@@ -254,6 +254,9 @@ struct ZoneMessage: Hashable, CustomStringConvertible {
   var polygonMarginMeters: Double
   /// Bitmask of the initial triggers (1 = enter, 2 = exit, 4 = dwell).
   var initialTrigger: Int64
+  /// Report the initial state again if the zone is monitored already. iOS
+  /// always does.
+  var repeatInitialTrigger: Bool
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -267,6 +270,7 @@ struct ZoneMessage: Hashable, CustomStringConvertible {
     let dwellLoiteringDelayMs: Int64? = nilOrValue(pigeonVar_list[6])
     let polygonMarginMeters = pigeonVar_list[7] as! Double
     let initialTrigger = pigeonVar_list[8] as! Int64
+    let repeatInitialTrigger = pigeonVar_list[9] as! Bool
 
     return ZoneMessage(
       id: id,
@@ -277,7 +281,8 @@ struct ZoneMessage: Hashable, CustomStringConvertible {
       expirationDurationMs: expirationDurationMs,
       dwellLoiteringDelayMs: dwellLoiteringDelayMs,
       polygonMarginMeters: polygonMarginMeters,
-      initialTrigger: initialTrigger
+      initialTrigger: initialTrigger,
+      repeatInitialTrigger: repeatInitialTrigger
     )
   }
   func toList() -> [Any?] {
@@ -291,13 +296,14 @@ struct ZoneMessage: Hashable, CustomStringConvertible {
       dwellLoiteringDelayMs,
       polygonMarginMeters,
       initialTrigger,
+      repeatInitialTrigger,
     ]
   }
   static func == (lhs: ZoneMessage, rhs: ZoneMessage) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.radius, rhs.radius) && MessagesPigeonInternal.deepEquals(lhs.coordinates, rhs.coordinates) && MessagesPigeonInternal.deepEquals(lhs.notificationResponsivenessMs, rhs.notificationResponsivenessMs) && MessagesPigeonInternal.deepEquals(lhs.triggers, rhs.triggers) && MessagesPigeonInternal.deepEquals(lhs.expirationDurationMs, rhs.expirationDurationMs) && MessagesPigeonInternal.deepEquals(lhs.dwellLoiteringDelayMs, rhs.dwellLoiteringDelayMs) && MessagesPigeonInternal.deepEquals(lhs.polygonMarginMeters, rhs.polygonMarginMeters) && MessagesPigeonInternal.deepEquals(lhs.initialTrigger, rhs.initialTrigger)
+    return MessagesPigeonInternal.deepEquals(lhs.id, rhs.id) && MessagesPigeonInternal.deepEquals(lhs.radius, rhs.radius) && MessagesPigeonInternal.deepEquals(lhs.coordinates, rhs.coordinates) && MessagesPigeonInternal.deepEquals(lhs.notificationResponsivenessMs, rhs.notificationResponsivenessMs) && MessagesPigeonInternal.deepEquals(lhs.triggers, rhs.triggers) && MessagesPigeonInternal.deepEquals(lhs.expirationDurationMs, rhs.expirationDurationMs) && MessagesPigeonInternal.deepEquals(lhs.dwellLoiteringDelayMs, rhs.dwellLoiteringDelayMs) && MessagesPigeonInternal.deepEquals(lhs.polygonMarginMeters, rhs.polygonMarginMeters) && MessagesPigeonInternal.deepEquals(lhs.initialTrigger, rhs.initialTrigger) && MessagesPigeonInternal.deepEquals(lhs.repeatInitialTrigger, rhs.repeatInitialTrigger)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -311,10 +317,11 @@ struct ZoneMessage: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: dwellLoiteringDelayMs, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: polygonMarginMeters, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: initialTrigger, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: repeatInitialTrigger, hasher: &hasher)
   }
 
   public var description: String {
-    return "ZoneMessage(id: \(String(describing: id)), radius: \(String(describing: radius)), coordinates: \(String(describing: coordinates)), notificationResponsivenessMs: \(String(describing: notificationResponsivenessMs)), triggers: \(String(describing: triggers)), expirationDurationMs: \(String(describing: expirationDurationMs)), dwellLoiteringDelayMs: \(String(describing: dwellLoiteringDelayMs)), polygonMarginMeters: \(String(describing: polygonMarginMeters)), initialTrigger: \(String(describing: initialTrigger)))"
+    return "ZoneMessage(id: \(String(describing: id)), radius: \(String(describing: radius)), coordinates: \(String(describing: coordinates)), notificationResponsivenessMs: \(String(describing: notificationResponsivenessMs)), triggers: \(String(describing: triggers)), expirationDurationMs: \(String(describing: expirationDurationMs)), dwellLoiteringDelayMs: \(String(describing: dwellLoiteringDelayMs)), polygonMarginMeters: \(String(describing: polygonMarginMeters)), initialTrigger: \(String(describing: initialTrigger)), repeatInitialTrigger: \(String(describing: repeatInitialTrigger)))"
   }
 }
 

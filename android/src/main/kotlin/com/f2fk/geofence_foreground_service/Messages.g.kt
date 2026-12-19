@@ -269,7 +269,12 @@ data class ZoneMessage (
   val dwellLoiteringDelayMs: Long? = null,
   val polygonMarginMeters: Double,
   /** Bitmask of the initial triggers (1 = enter, 2 = exit, 4 = dwell). */
-  val initialTrigger: Long
+  val initialTrigger: Long,
+  /**
+   * Report the initial state again if the zone is monitored already. iOS
+   * always does.
+   */
+  val repeatInitialTrigger: Boolean
 )
  {
   companion object {
@@ -283,7 +288,8 @@ data class ZoneMessage (
       val dwellLoiteringDelayMs = pigeonVar_list[6] as Long?
       val polygonMarginMeters = pigeonVar_list[7] as Double
       val initialTrigger = pigeonVar_list[8] as Long
-      return ZoneMessage(id, radius, coordinates, notificationResponsivenessMs, triggers, expirationDurationMs, dwellLoiteringDelayMs, polygonMarginMeters, initialTrigger)
+      val repeatInitialTrigger = pigeonVar_list[9] as Boolean
+      return ZoneMessage(id, radius, coordinates, notificationResponsivenessMs, triggers, expirationDurationMs, dwellLoiteringDelayMs, polygonMarginMeters, initialTrigger, repeatInitialTrigger)
     }
   }
   fun toList(): List<Any?> {
@@ -297,6 +303,7 @@ data class ZoneMessage (
       dwellLoiteringDelayMs,
       polygonMarginMeters,
       initialTrigger,
+      repeatInitialTrigger,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -307,7 +314,7 @@ data class ZoneMessage (
       return true
     }
     val other = other as ZoneMessage
-    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.radius, other.radius) && MessagesPigeonUtils.deepEquals(this.coordinates, other.coordinates) && MessagesPigeonUtils.deepEquals(this.notificationResponsivenessMs, other.notificationResponsivenessMs) && MessagesPigeonUtils.deepEquals(this.triggers, other.triggers) && MessagesPigeonUtils.deepEquals(this.expirationDurationMs, other.expirationDurationMs) && MessagesPigeonUtils.deepEquals(this.dwellLoiteringDelayMs, other.dwellLoiteringDelayMs) && MessagesPigeonUtils.deepEquals(this.polygonMarginMeters, other.polygonMarginMeters) && MessagesPigeonUtils.deepEquals(this.initialTrigger, other.initialTrigger)
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.radius, other.radius) && MessagesPigeonUtils.deepEquals(this.coordinates, other.coordinates) && MessagesPigeonUtils.deepEquals(this.notificationResponsivenessMs, other.notificationResponsivenessMs) && MessagesPigeonUtils.deepEquals(this.triggers, other.triggers) && MessagesPigeonUtils.deepEquals(this.expirationDurationMs, other.expirationDurationMs) && MessagesPigeonUtils.deepEquals(this.dwellLoiteringDelayMs, other.dwellLoiteringDelayMs) && MessagesPigeonUtils.deepEquals(this.polygonMarginMeters, other.polygonMarginMeters) && MessagesPigeonUtils.deepEquals(this.initialTrigger, other.initialTrigger) && MessagesPigeonUtils.deepEquals(this.repeatInitialTrigger, other.repeatInitialTrigger)
   }
 
   override fun hashCode(): Int {
@@ -321,10 +328,11 @@ data class ZoneMessage (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.dwellLoiteringDelayMs)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.polygonMarginMeters)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.initialTrigger)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.repeatInitialTrigger)
     return result
   }
   override fun toString(): String {
-    return "ZoneMessage(id=$id, radius=$radius, coordinates=$coordinates, notificationResponsivenessMs=$notificationResponsivenessMs, triggers=$triggers, expirationDurationMs=$expirationDurationMs, dwellLoiteringDelayMs=$dwellLoiteringDelayMs, polygonMarginMeters=$polygonMarginMeters, initialTrigger=$initialTrigger)"
+    return "ZoneMessage(id=$id, radius=$radius, coordinates=$coordinates, notificationResponsivenessMs=$notificationResponsivenessMs, triggers=$triggers, expirationDurationMs=$expirationDurationMs, dwellLoiteringDelayMs=$dwellLoiteringDelayMs, polygonMarginMeters=$polygonMarginMeters, initialTrigger=$initialTrigger, repeatInitialTrigger=$repeatInitialTrigger)"
   }
 }
 

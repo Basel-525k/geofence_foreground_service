@@ -16,7 +16,9 @@ class Zone(
     val dwellLoiteringDelay: Int?,
     val initialTrigger: Int?,
     /** Extra meters on the covering circle of a multi-point zone. Ignored for one point. */
-    val polygonMarginMeters: Double = 0.0
+    val polygonMarginMeters: Double = 0.0,
+    /** Only about the call that adds the zone, so it is not stored with it. */
+    val repeatInitialTrigger: Boolean = false
 ) : Serializable {
     fun toJson(): Map<String, Any> {
         val result = mutableMapOf<String, Any>()

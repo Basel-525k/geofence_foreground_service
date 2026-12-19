@@ -89,7 +89,8 @@ final class RunnerTests: XCTestCase {
       expirationDurationMs: 60_000,
       dwellLoiteringDelayMs: 30_000,
       polygonMarginMeters: polygonMarginMeters,
-      initialTrigger: 3
+      initialTrigger: 3,
+      repeatInitialTrigger: false
     )
   }
 
